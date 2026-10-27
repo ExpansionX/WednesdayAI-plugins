@@ -20,12 +20,47 @@ jobs:
       pull-requests: write
     outputs:
       paths_released: ${{ steps.release.outputs.paths_released }}
+      released_shas: ${{ steps.shas.outputs.shas }}
     steps:
-      - uses: googleapis/release-please-action@v5
+      # A workflow_dispatch from another ref would run the workflow file from
+      # that ref, changing the provenance signer identity away from the pinned
+      # ...release.yml@refs/heads/main — and github.sha would point at that
+      # ref's head instead of the release.
+      - name: Refuse a dispatch from a non-main ref
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::workflow_dispatch must be triggered from refs/heads/main (ref was ${GITHUB_REF}); the pinned provenance signer identity is https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/main" >&2
+          exit 1
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # release-please resolves the current default branch head at run time, so
+      # github.sha can differ from the released tree when this run was queued
+      # behind another merge. Map each released path to the SHA its release was
+      # tagged at (<path>--sha, see "Path outputs" in the action README) and
+      # publish from exactly that tree.
+      - name: Collect released SHAs
+        id: shas
+        env:
+          RELEASE_OUTPUTS: ${{ toJSON(steps.release.outputs) }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const outputs = JSON.parse(process.env.RELEASE_OUTPUTS ?? "{}");
+            const paths = JSON.parse(outputs.paths_released ?? "[]");
+            const shas = {};
+            for (const path of paths) {
+              const sha = outputs[path + "--sha"];
+              if (!sha) {
+                console.error("release-please did not report " + path + "--sha; refusing to publish a tree that may differ from the release");
+                process.exit(1);
+              }
+              shas[path] = sha;
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "shas=" + JSON.stringify(shas) + "\n");
+          '
 
   publish:
     needs: release-please
@@ -39,25 +74,40 @@ jobs:
       matrix:
         path: ${{ fromJSON(needs.release-please.outputs.paths_released) }}
     steps:
+      - name: Resolve the released SHA
+        id: sha
+        env:
+          RELEASED_PATH: ${{ matrix.path }}
+          RELEASED_SHAS: ${{ needs.release-please.outputs.released_shas }}
+        run: |
+          sha=$(node -e 'const shas=JSON.parse(process.env.RELEASED_SHAS||"{}"); process.stdout.write(shas[process.env.RELEASED_PATH]||"")')
+          if [ -z "$sha" ]; then
+            echo "::error::no released SHA for path '$RELEASED_PATH'; refusing to publish" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ steps.sha.outputs.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
       # Trusted publishing needs npm >= 11.5.1; it generates the provenance
       # bundle automatically, with no --provenance flag and no token env.
-      - run: npm install -g npm@^11.15.0
+      - run: npm install -g npm@11.15.0
       - run: npm i -g pnpm@10.23.0
       - run: pnpm install --frozen-lockfile
       - name: Resolve package metadata
         id: pkg
+        env:
+          PKG_PATH: ${{ matrix.path }}
         run: |
-          private=$(node -p "String(require('./${{ matrix.path }}/package.json').private === true)")
-          name=$(node -p "require('./${{ matrix.path }}/package.json').name")
-          version=$(node -p "require('./${{ matrix.path }}/package.json').version")
+          private=$(node -p "String(require('./'+process.env.PKG_PATH+'/package.json').private === true)")
+          name=$(node -p "require('./'+process.env.PKG_PATH+'/package.json').name")
+          version=$(node -p "require('./'+process.env.PKG_PATH+'/package.json').version")
           {
             echo "private=$private"
             echo "name=$name"
@@ -65,9 +115,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Build
         if: steps.pkg.outputs.private != 'true'
+        env:
+          PKG_PATH: ${{ matrix.path }}
         run: |
-          if node -e "process.exit(('build' in (require('./${{ matrix.path }}/package.json').scripts ?? {})) ? 0 : 1)"; then
-            pnpm --filter ./${{ matrix.path }} run build
+          if node -e "process.exit(('build' in (require('./'+process.env.PKG_PATH+'/package.json').scripts ?? {})) ? 0 : 1)"; then
+            pnpm --filter "./${PKG_PATH}" run build
           else
             echo "no build script, skipping"
           fi
@@ -77,25 +129,34 @@ jobs:
         run: npm publish --access public
       - name: Verify provenance
         if: steps.pkg.outputs.private != 'true'
-        run: node scripts/verify-provenance.mjs "${{ steps.pkg.outputs.name }}" "${{ steps.pkg.outputs.version }}"
         env:
           GH_TOKEN: ${{ github.token }}
+          PKG_NAME: ${{ steps.pkg.outputs.name }}
+          PKG_VERSION: ${{ steps.pkg.outputs.version }}
+        run: node scripts/verify-provenance.mjs "$PKG_NAME" "$PKG_VERSION"
       - name: Build catalog entry
         if: steps.pkg.outputs.private != 'true'
+        env:
+          PKG_PATH: ${{ matrix.path }}
+          PKG_NAME: ${{ steps.pkg.outputs.name }}
+          PKG_VERSION: ${{ steps.pkg.outputs.version }}
         run: |
-          integrity=$(npm view "${{ steps.pkg.outputs.name }}@${{ steps.pkg.outputs.version }}" dist.integrity)
-          node scripts/catalog.mjs entry "${{ matrix.path }}" "$integrity" > entry.json
+          integrity=$(npm view "${PKG_NAME}@${PKG_VERSION}" dist.integrity)
+          node scripts/catalog.mjs entry "$PKG_PATH" "$integrity" > entry.json
       - name: Record catalog entry and push
         if: steps.pkg.outputs.private != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PKG_VERSION: ${{ steps.pkg.outputs.version }}
         run: |
           git fetch origin main
           git checkout main
           node scripts/catalog.mjs record entry.json
           id=$(node -p "JSON.parse(require('fs').readFileSync('entry.json', 'utf8')).id")
           git add catalog.json
-          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "chore(catalog): ${id} ${{ steps.pkg.outputs.version }}"
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "chore(catalog): ${id} ${PKG_VERSION}"
           for i in 1 2 3; do
-            if git push origin main; then
+            if git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main; then
               echo "catalog push succeeded (attempt ${i})"
               exit 0
             fi
