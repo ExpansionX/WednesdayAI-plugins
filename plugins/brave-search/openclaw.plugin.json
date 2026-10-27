@@ -3,6 +3,8 @@
   "name": "Brave Search",
   "description": "Web search via Brave Search API. Supports region-specific and localized search.",
   "providers": { "webSearch": true },
+  "minWednesdayVersion": ">=0.5.0",
+  "contracts": { "sdk": "1.0", "plugin": "1.0" },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,

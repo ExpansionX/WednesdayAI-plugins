@@ -18,12 +18,14 @@
   "engines": {
     "node": ">=24.0.0"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ExpansionX/WednesdayAI-plugins.git",
+    "directory": "plugins/brave-search"
+  },
   "devDependencies": {
     "openclaw": "*",
     "vitest": "^4.0.0"
-  },
-  "peerDependencies": {
-    "openclaw": "*"
   },
   "openclaw": {
     "extensions": [
