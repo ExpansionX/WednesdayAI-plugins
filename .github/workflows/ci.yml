@@ -16,8 +16,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Validate manifests
         run: node scripts/validate-manifest.mjs
-      - name: Generate catalog (drift check)
-        run: node scripts/generate-catalog.mjs --check
+      - name: Check catalog
+        run: node scripts/catalog.mjs check
+      - name: Run script tests
+        run: node --test scripts/
       - name: Validate skills
         run: node scripts/validate-skills.mjs
       - name: Typecheck plugins

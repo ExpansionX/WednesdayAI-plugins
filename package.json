@@ -12,8 +12,9 @@
     "format": "oxfmt --check .",
     "validate:manifest": "node scripts/validate-manifest.mjs",
     "validate:skills": "node scripts/validate-skills.mjs",
-    "catalog": "node scripts/generate-catalog.mjs",
-    "catalog:check": "node scripts/generate-catalog.mjs --check"
+    "catalog": "node scripts/catalog.mjs",
+    "catalog:check": "node scripts/catalog.mjs check",
+    "test:scripts": "node --test scripts/"
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^4.1.10",
