@@ -86,6 +86,9 @@ export function checkCatalog(root, catalogPath) {
     for (const field of REQUIRED_FIELDS) {
       if (typeof entry[field] !== "string" || !entry[field]) fail(`${label(entry)} missing field "${field}"`);
     }
+    if (typeof entry.npmSpec === "string" && entry.npmSpec && !entry.npmSpec.startsWith("@wednesdayai/")) {
+      fail(`${label(entry)} npmSpec must be scoped to @wednesdayai/ (got "${entry.npmSpec}")`);
+    }
     if (typeof entry.integrity === "string" && !INTEGRITY_PATTERN.test(entry.integrity)) {
       fail(`${label(entry)} integrity must be a sha512 SRI (sha512-...)`);
     }
@@ -112,6 +115,17 @@ export function checkCatalog(root, catalogPath) {
         try {
           const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
           if (pkg.private === true) fail(`${entry.id} is private and must not be listed`);
+          // A publishable plugin's transitive dependencies are resolved live in
+          // the stage dir (npm install --omit=dev), so the digest equality gate
+          // only attests the top-level tarball unless the full tree is pinned.
+          const deps = pkg.dependencies ?? {};
+          if (
+            pkg.private !== true &&
+            Object.keys(deps).length > 0 &&
+            !existsSync(join(root, "plugins", entry.id, "npm-shrinkwrap.json"))
+          ) {
+            fail(`${entry.id} declares dependencies but ships no npm-shrinkwrap.json; publishable plugins must pin the full dependency tree`);
+          }
         } catch (e) {
           fail(`plugins/${entry.id}/package.json is not valid JSON: ${e.message}`);
         }
