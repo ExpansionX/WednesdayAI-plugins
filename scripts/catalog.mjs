@@ -13,7 +13,16 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const REQUIRED_FIELDS = ["id", "name", "description", "kind", "npmSpec", "version", "integrity"];
-const INTEGRITY_PATTERN = /^sha512-[A-Za-z0-9+/]+={0,2}$/;
+const SHA512_PREFIX = "sha512-";
+// Mirrors core's sha512IntegrityToHex (src/infra/npm-integrity.ts): the value
+// must start with sha512- and the remainder must base64-decode to exactly
+// 64 bytes; a truncated digest would make every client reject the catalog and
+// fall back to the bundled snapshot.
+export function isValidSha512Integrity(integrity) {
+  if (typeof integrity !== "string" || !integrity.startsWith(SHA512_PREFIX)) return false;
+  return Buffer.from(integrity.slice(SHA512_PREFIX.length), "base64").length === 64;
+}
+
 const USAGE =
   "usage: catalog.mjs entry <pluginDir> <integrity>\n" +
   "       catalog.mjs record <entry.json> [--catalog <path>]\n" +
@@ -117,8 +126,8 @@ export function checkCatalog(root, catalogPath) {
     if (typeof entry.npmSpec === "string" && entry.npmSpec && !entry.npmSpec.startsWith("@wednesdayai/")) {
       fail(`${label(entry)} npmSpec must be scoped to @wednesdayai/ (got "${entry.npmSpec}")`);
     }
-    if (typeof entry.integrity === "string" && !INTEGRITY_PATTERN.test(entry.integrity)) {
-      fail(`${label(entry)} integrity must be a sha512 SRI (sha512-...)`);
+    if (typeof entry.integrity === "string" && !isValidSha512Integrity(entry.integrity)) {
+      fail(`${label(entry)} integrity must be a sha512 SRI whose payload decodes to 64 bytes (sha512-...)`);
     }
     for (const field of ["minWednesdayVersion", "minHostVersion"]) {
       if (entry[field] !== undefined && (typeof entry[field] !== "string" || !entry[field])) {

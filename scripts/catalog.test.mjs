@@ -266,6 +266,60 @@ test("check fails on an unscoped npmSpec", () => {
   }
 });
 
+const REAL_BRAVE_SEARCH_INTEGRITY =
+  "sha512-hvnnWZq6eqgJ0Qua/Te1qAMz44cv+QaQW/9zw0YxquIyOdw6qBiBnv57hSyGFl2PD7uxTqaVwZ85fRD7v/+trw==";
+
+test("check fails on a truncated sha512 integrity", () => {
+  const root = tempRoot();
+  try {
+    writePlugin(root, "alpha", {});
+    writeCatalog(root, { version: 1, plugins: [{ ...entryFor("alpha"), integrity: "sha512-abc" }] });
+    const res = runScript(root, ["check"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /sha512/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check fails on a 63-byte sha512 integrity", () => {
+  const root = tempRoot();
+  try {
+    writePlugin(root, "alpha", {});
+    writeCatalog(root, { version: 1, plugins: [{ ...entryFor("alpha"), integrity: `sha512-${"A".repeat(84)}` }] });
+    const res = runScript(root, ["check"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /sha512/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check accepts the real brave-search 1.0.0 integrity", () => {
+  const root = tempRoot();
+  try {
+    writePlugin(root, "brave-search", { private: false, version: "1.0.0" });
+    writeCatalog(root, { version: 1, plugins: [{ ...entryFor("brave-search"), integrity: REAL_BRAVE_SEARCH_INTEGRITY }] });
+    const res = runScript(root, ["check"]);
+    assert.equal(res.status, 0, res.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check fails on a full-length non-sha512 SRI", () => {
+  const root = tempRoot();
+  try {
+    writePlugin(root, "alpha", {});
+    writeCatalog(root, { version: 1, plugins: [{ ...entryFor("alpha"), integrity: `sha256-${"A".repeat(43)}=` }] });
+    const res = runScript(root, ["check"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /sha512/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("check-package passes for a publishable plugin with no dependencies", () => {
   const root = tempRoot();
   try {
