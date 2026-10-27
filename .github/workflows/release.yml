@@ -66,6 +66,10 @@ jobs:
     needs: release-please
     if: needs.release-please.outputs.paths_released != '[]'
     runs-on: ubuntu-latest
+    # The npm trusted publisher is bound to this environment (npm trust github
+    # ... --env npm-publish); without it the OIDC token carries no environment
+    # claim and the publish fails.
+    environment: npm-publish
     permissions:
       contents: write
       id-token: write
