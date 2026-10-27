@@ -90,12 +90,12 @@ jobs:
             exit 1
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.sha.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -127,6 +127,14 @@ jobs:
           else
             echo "no build script, skipping"
           fi
+      # Release gate: the catalog `check` never sees an entry before it is
+      # committed, so enforce the publishable rules on the tree being released
+      # before anything is published.
+      - name: Check publishable package rules
+        if: steps.pkg.outputs.private != 'true'
+        env:
+          PKG_PATH: ${{ matrix.path }}
+        run: node scripts/catalog.mjs check-package "$PKG_PATH"
       - name: Publish to npm (trusted publishing)
         if: steps.pkg.outputs.private != 'true'
         working-directory: ${{ matrix.path }}
@@ -156,6 +164,9 @@ jobs:
           git fetch origin main
           git checkout main
           node scripts/catalog.mjs record entry.json
+          # Fail the release if the recorded entry breaks the catalog gate; a
+          # failure here leaves nothing committed.
+          node scripts/catalog.mjs check
           id=$(node -p "JSON.parse(require('fs').readFileSync('entry.json', 'utf8')).id")
           git add catalog.json
           git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "chore(catalog): ${id} ${PKG_VERSION}"

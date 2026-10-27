@@ -7,6 +7,7 @@
 //   entry <pluginDir> <integrity>            build one entry from a plugin dir (stdout)
 //   record <entry.json> [--catalog <path>]   upsert an entry (default ./catalog.json)
 //   check [--catalog <path>]                 validate the catalog (CI gate)
+//   check-package <pluginDir>                validate a plugin dir's publishable rules (release gate)
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,7 +17,8 @@ const INTEGRITY_PATTERN = /^sha512-[A-Za-z0-9+/]+={0,2}$/;
 const USAGE =
   "usage: catalog.mjs entry <pluginDir> <integrity>\n" +
   "       catalog.mjs record <entry.json> [--catalog <path>]\n" +
-  "       catalog.mjs check [--catalog <path>]";
+  "       catalog.mjs check [--catalog <path>]\n" +
+  "       catalog.mjs check-package <pluginDir>";
 
 export function deriveCatalogKind(manifest) {
   if (Array.isArray(manifest.channels) && manifest.channels.length > 0) return "channel";
@@ -58,6 +60,32 @@ export function upsertEntry(catalog, entry) {
 
 function emptyCatalog() {
   return { version: 1, plugins: [] };
+}
+
+// Publishable-package rules shared by `check` (every catalog entry) and
+// `check-package` (the tree being released, before npm publish). A publishable
+// plugin must be scoped to @wednesdayai/ and, if it declares runtime
+// dependencies, ship an npm-shrinkwrap.json: the stage install resolves
+// transitive deps live, so digest equality only attests the top-level tarball
+// unless the full tree is pinned.
+function checkPublishablePackage(pkg, dirPath) {
+  const failures = [];
+  if (typeof pkg.name === "string" && pkg.name && !pkg.name.startsWith("@wednesdayai/")) {
+    failures.push(`package name must be scoped to @wednesdayai/ (got "${pkg.name}")`);
+  }
+  const deps = pkg.dependencies;
+  if (
+    pkg.private !== true &&
+    deps !== undefined &&
+    deps !== null &&
+    !Array.isArray(deps) &&
+    typeof deps === "object" &&
+    Object.keys(deps).length > 0 &&
+    !existsSync(join(dirPath, "npm-shrinkwrap.json"))
+  ) {
+    failures.push("declares dependencies but ships no npm-shrinkwrap.json; publishable plugins must pin the full dependency tree");
+  }
+  return failures;
 }
 
 export function checkCatalog(root, catalogPath) {
@@ -115,16 +143,8 @@ export function checkCatalog(root, catalogPath) {
         try {
           const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
           if (pkg.private === true) fail(`${entry.id} is private and must not be listed`);
-          // A publishable plugin's transitive dependencies are resolved live in
-          // the stage dir (npm install --omit=dev), so the digest equality gate
-          // only attests the top-level tarball unless the full tree is pinned.
-          const deps = pkg.dependencies ?? {};
-          if (
-            pkg.private !== true &&
-            Object.keys(deps).length > 0 &&
-            !existsSync(join(root, "plugins", entry.id, "npm-shrinkwrap.json"))
-          ) {
-            fail(`${entry.id} declares dependencies but ships no npm-shrinkwrap.json; publishable plugins must pin the full dependency tree`);
+          for (const failure of checkPublishablePackage(pkg, join(root, "plugins", entry.id))) {
+            fail(`${entry.id} ${failure}`);
           }
         } catch (e) {
           fail(`plugins/${entry.id}/package.json is not valid JSON: ${e.message}`);
@@ -189,6 +209,27 @@ export function run(argv, root = process.cwd()) {
     if (existsSync(catalogPath)) catalog = JSON.parse(readFileSync(catalogPath, "utf8"));
     writeFileSync(catalogPath, canonicalize(upsertEntry(catalog, entry)));
     console.log(`catalog: recorded ${entry.id} ${entry.version ?? ""}`.trimEnd());
+    return 0;
+  }
+  if (command === "check-package") {
+    const [pluginDir] = rest;
+    if (!pluginDir) {
+      console.error(USAGE);
+      return 1;
+    }
+    let pkg;
+    try {
+      pkg = JSON.parse(readFileSync(join(root, pluginDir, "package.json"), "utf8"));
+    } catch (e) {
+      console.error(`catalog: ${pluginDir}/package.json is not valid JSON: ${e.message}`);
+      return 1;
+    }
+    const failures = checkPublishablePackage(pkg, join(root, pluginDir));
+    if (failures.length > 0) {
+      for (const failure of failures) console.error(`catalog: ${failure}`);
+      return 1;
+    }
+    console.log("catalog: package OK");
     return 0;
   }
   if (command === "check") {

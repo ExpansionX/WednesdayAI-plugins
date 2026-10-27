@@ -12,7 +12,7 @@ function tempRoot() {
   return mkdtempSync(join(tmpdir(), "wai-catalog-test-"));
 }
 
-function writePlugin(root, id, { manifest = {}, private: isPrivate = false, version = "1.2.3", dependencies } = {}) {
+function writePlugin(root, id, { manifest = {}, private: isPrivate = false, version = "1.2.3", dependencies, npmName } = {}) {
   const dir = join(root, "plugins", id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(
@@ -21,7 +21,7 @@ function writePlugin(root, id, { manifest = {}, private: isPrivate = false, vers
   );
   writeFileSync(
     join(dir, "package.json"),
-    JSON.stringify({ name: `@wednesdayai/${id}`, version, private: isPrivate, ...(dependencies ? { dependencies } : {}) }, null, 2) + "\n",
+    JSON.stringify({ name: npmName ?? `@wednesdayai/${id}`, version, private: isPrivate, ...(dependencies ? { dependencies } : {}) }, null, 2) + "\n",
   );
 }
 
@@ -261,6 +261,53 @@ test("check fails on an unscoped npmSpec", () => {
     const res = runScript(root, ["check"]);
     assert.equal(res.status, 1);
     assert.match(res.stderr, /@wednesdayai\//);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check-package passes for a publishable plugin with no dependencies", () => {
+  const root = tempRoot();
+  try {
+    writePlugin(root, "brave-search", { private: false });
+    const res = runScript(root, ["check-package", "plugins/brave-search"]);
+    assert.equal(res.status, 0, res.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check-package fails on an unscoped package name", () => {
+  const root = tempRoot();
+  try {
+    writePlugin(root, "alpha", { npmName: "alpha" });
+    const res = runScript(root, ["check-package", "plugins/alpha"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /@wednesdayai\//);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check-package fails on declared dependencies without npm-shrinkwrap.json", () => {
+  const root = tempRoot();
+  try {
+    writePlugin(root, "alpha", { dependencies: { "left-pad": "^1.3.0" } });
+    const res = runScript(root, ["check-package", "plugins/alpha"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /npm-shrinkwrap\.json/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check-package passes when dependencies are pinned by npm-shrinkwrap.json", () => {
+  const root = tempRoot();
+  try {
+    writePlugin(root, "alpha", { dependencies: { "left-pad": "^1.3.0" } });
+    writeFileSync(join(root, "plugins", "alpha", "npm-shrinkwrap.json"), JSON.stringify({ name: "@wednesdayai/alpha", version: "1.2.3", lockfileVersion: 3 }, null, 2) + "\n");
+    const res = runScript(root, ["check-package", "plugins/alpha"]);
+    assert.equal(res.status, 0, res.stderr);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
