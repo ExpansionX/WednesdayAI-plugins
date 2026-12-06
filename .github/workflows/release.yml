@@ -127,11 +127,12 @@ jobs:
         env:
           PUBLISH_MATRIX: ${{ needs.matrix.outputs.publish_matrix }}
         run: |
+          rows="$(echo "$PUBLISH_MATRIX" | jq -r '.[] | "\(.path) \(.ref)"')"
           summary=""
           while read -r path ref; do
             line=$(node scripts/catalog.mjs entry "$path" "$ref")
             summary="${summary:+$summary, }${line}"
-          done < <(echo "$PUBLISH_MATRIX" | jq -r '.[] | "\(.path) \(.ref)"')
+          done <<< "$rows"
           node scripts/catalog.mjs check
           if git diff --quiet -- catalog.json; then
             echo "catalog.json unchanged"

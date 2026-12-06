@@ -142,7 +142,9 @@ export async function verifyNpmProvenance({ name, version, expectedCommit, signe
   try {
     const response = await fetch(published.tarball, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!response.ok) {
-      return { ok: false, retryable: true, error: `tarball fetch failed (${response.status})` };
+      // 404 is the CDN-lag case right after a publish; otherwise only transient statuses retry.
+      const retryable = response.status === 404 || isRetryableStatus(response.status);
+      return { ok: false, retryable, error: `tarball fetch failed (${response.status})` };
     }
     bytes = Buffer.from(await response.arrayBuffer());
   } catch (err) {
