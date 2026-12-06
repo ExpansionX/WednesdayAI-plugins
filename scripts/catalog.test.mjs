@@ -475,17 +475,21 @@ describe("catalog.mjs optional dependencies and stale pins", () => {
     }
   }
 
-  it("entry refuses to replace a newer pin with an older release", async () => {
+  it("entry skips an older release and leaves a newer pin untouched", async () => {
     const { res, dir, before } = await entryAt("1.0.3", "1.0.2");
-    assert.equal(res.code, 1);
-    assert.match(res.stderr, /newer version 1\.0\.3/);
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stderr, /already pinned at newer version 1\.0\.3; leaving it/);
+    assert.equal(res.stdout, "alpha 1.0.3\n");
     assert.equal(readFileSync(join(dir, "catalog.json"), "utf8"), before);
   });
 
   it("entry compares numeric prerelease identifiers beyond 2^53 exactly", async () => {
     const { res, dir, before } = await entryAt("1.0.0-9007199254740993", "1.0.0-9007199254740992");
-    assert.equal(res.code, 1);
-    assert.match(res.stderr, /newer version 1\.0\.0-9007199254740993/);
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(
+      res.stderr,
+      /already pinned at newer version 1\.0\.0-9007199254740993; leaving it/,
+    );
     assert.equal(readFileSync(join(dir, "catalog.json"), "utf8"), before);
   });
 

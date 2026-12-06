@@ -345,16 +345,24 @@ async function runEntry(root, args) {
   const plugins = Array.isArray(catalog.plugins) ? [...catalog.plugins] : [];
   const index = plugins.findIndex((e) => e?.id === entry.id);
   if (index >= 0) {
-    // A retried catalog job from an older release must not replace a newer pin. Fail
-    // closed: an unparseable version is refused unless it is the same string (a retry).
+    // A retried catalog job from an older release must not replace a newer pin: skip it
+    // (exit 0, catalog untouched) so the write-back loop still pins the other releases.
+    // Fail closed: an unparseable version is refused unless it is the same string (a retry).
     const pinned = plugins[index].version;
     if (pinned !== entry.version) {
       const order = typeof pinned === "string" ? compareSemver(pinned, entry.version) : null;
-      if (order === null || order > 0) {
+      if (order === null) {
         console.error(
-          `catalog: ${entry.id} is pinned at ${order === null ? "an incomparable" : "newer"} version ${pinned}; refusing to replace it with ${entry.version}`,
+          `catalog: ${entry.id} is pinned at an incomparable version ${pinned}; refusing to replace it with ${entry.version}`,
         );
         return 1;
+      }
+      if (order > 0) {
+        console.error(
+          `catalog: ${entry.id} is already pinned at newer version ${pinned}; leaving it (release ${entry.version} is older)`,
+        );
+        console.log(`${entry.id} ${pinned}`);
+        return 0;
       }
     }
     plugins[index] = entry;
