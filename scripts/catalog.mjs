@@ -138,14 +138,21 @@ function dependencyBlocker(pkg, hasShrinkwrap) {
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
 
+// Numeric identifiers are unbounded in semver; BigInt keeps values past 2^53 distinct.
+function compareNumeric(a, b) {
+  const x = BigInt(a);
+  const y = BigInt(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
 // Semver precedence (build metadata ignored); null when either side is not a valid semver.
 function compareSemver(a, b) {
   const ma = SEMVER_RE.exec(a);
   const mb = SEMVER_RE.exec(b);
   if (!ma || !mb) return null;
   for (let i = 1; i <= 3; i += 1) {
-    const diff = Number(ma[i]) - Number(mb[i]);
-    if (diff !== 0) return Math.sign(diff);
+    const diff = compareNumeric(ma[i], mb[i]);
+    if (diff !== 0) return diff;
   }
   const pa = ma[4]?.split(".");
   const pb = mb[4]?.split(".");
@@ -156,8 +163,8 @@ function compareSemver(a, b) {
     const na = /^\d+$/.test(pa[i]);
     const nb = /^\d+$/.test(pb[i]);
     if (na && nb) {
-      const diff = Number(pa[i]) - Number(pb[i]);
-      if (diff !== 0) return Math.sign(diff);
+      const diff = compareNumeric(pa[i], pb[i]);
+      if (diff !== 0) return diff;
     } else if (na !== nb) {
       return na ? -1 : 1;
     } else if (pa[i] !== pb[i]) {
