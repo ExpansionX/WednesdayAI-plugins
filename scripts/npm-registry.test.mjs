@@ -7,7 +7,10 @@ const { fetchPublishedVersion } = registry;
 
 const servers = [];
 after(() => {
-  for (const server of servers) server.close();
+  for (const server of servers) {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 async function registryReturning(status) {
@@ -69,5 +72,42 @@ describe("isRetryableStatus", () => {
     assert.equal(registry.isRetryableStatus(401), false);
     assert.equal(registry.isRetryableStatus(403), false);
     assert.equal(registry.isRetryableStatus(404), false);
+  });
+});
+
+async function fetchFrom(handler, timeoutMs) {
+  const server = createServer(handler);
+  servers.push(server);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const previous = process.env.NPM_REGISTRY_URL;
+  process.env.NPM_REGISTRY_URL = `http://127.0.0.1:${server.address().port}`;
+  try {
+    return await fetchPublishedVersion({
+      name: "@wednesdayai/alpha",
+      version: "1.0.0",
+      timeoutMs,
+    });
+  } finally {
+    if (previous === undefined) delete process.env.NPM_REGISTRY_URL;
+    else process.env.NPM_REGISTRY_URL = previous;
+  }
+}
+
+describe("fetchPublishedVersion body read", () => {
+  it("treats a body that times out after the headers as retryable", async () => {
+    const result = await fetchFrom((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+      res.write("{");
+    }, 200);
+    assert.equal(result.ok, false);
+    assert.equal(result.retryable, true);
+  });
+
+  it("keeps malformed JSON permanent", async () => {
+    const result = await fetchFrom((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" }).end("not json");
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.retryable, false);
   });
 });

@@ -46,7 +46,12 @@ export async function fetchPublishedVersion({ name, version, timeoutMs = DEFAULT
     body = await response.json();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, retryable: false, error: `registry fetch failed (${message})` };
+    // A body read that times out or drops is transient; only unparseable JSON is permanent.
+    return {
+      ok: false,
+      retryable: !(err instanceof SyntaxError),
+      error: `registry fetch failed (${message})`,
+    };
   }
   const integrity = body?.dist?.integrity;
   if (sha512IntegrityToHex(integrity) === null) {

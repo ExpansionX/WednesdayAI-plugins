@@ -126,11 +126,45 @@ function existsAtRef(root, ref, relPath) {
 }
 
 // The trust chain covers the published tarball, not its dependency tree (ADR 1668
-// Consequences): a plugin with runtime dependencies must ship a shrinkwrap.
+// Consequences): a plugin with runtime dependencies (including optional ones) must ship
+// a shrinkwrap.
 function dependencyBlocker(pkg, hasShrinkwrap) {
-  if (Object.keys(pkg.dependencies ?? {}).length === 0) return null;
+  const runtime = [pkg.dependencies, pkg.optionalDependencies];
+  if (runtime.every((deps) => Object.keys(deps ?? {}).length === 0)) return null;
   if (hasShrinkwrap) return null;
   return `${pkg.name} declares dependencies but ships no npm-shrinkwrap.json`;
+}
+
+const SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+
+// Semver precedence (build metadata ignored); null when either side is not a valid semver.
+function compareSemver(a, b) {
+  const ma = SEMVER_RE.exec(a);
+  const mb = SEMVER_RE.exec(b);
+  if (!ma || !mb) return null;
+  for (let i = 1; i <= 3; i += 1) {
+    const diff = Number(ma[i]) - Number(mb[i]);
+    if (diff !== 0) return Math.sign(diff);
+  }
+  const pa = ma[4]?.split(".");
+  const pb = mb[4]?.split(".");
+  if (!pa || !pb) return pa ? -1 : pb ? 1 : 0;
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    if (pa[i] === undefined) return -1;
+    if (pb[i] === undefined) return 1;
+    const na = /^\d+$/.test(pa[i]);
+    const nb = /^\d+$/.test(pb[i]);
+    if (na && nb) {
+      const diff = Number(pa[i]) - Number(pb[i]);
+      if (diff !== 0) return Math.sign(diff);
+    } else if (na !== nb) {
+      return na ? -1 : 1;
+    } else if (pa[i] !== pb[i]) {
+      return pa[i] < pb[i] ? -1 : 1;
+    }
+  }
+  return 0;
 }
 
 export function runCheck(root) {
@@ -303,8 +337,21 @@ async function runEntry(root, args) {
   }
   const plugins = Array.isArray(catalog.plugins) ? [...catalog.plugins] : [];
   const index = plugins.findIndex((e) => e?.id === entry.id);
-  if (index >= 0) plugins[index] = entry;
-  else plugins.push(entry);
+  if (index >= 0) {
+    // A retried catalog job from an older release must not replace a newer pin. Fail
+    // closed: an unparseable version is refused unless it is the same string (a retry).
+    const pinned = plugins[index].version;
+    if (pinned !== entry.version) {
+      const order = typeof pinned === "string" ? compareSemver(pinned, entry.version) : null;
+      if (order === null || order > 0) {
+        console.error(
+          `catalog: ${entry.id} is pinned at ${order === null ? "an incomparable" : "newer"} version ${pinned}; refusing to replace it with ${entry.version}`,
+        );
+        return 1;
+      }
+    }
+    plugins[index] = entry;
+  } else plugins.push(entry);
 
   writeFileSync(catalogPath, serializeCatalog(plugins));
   console.log(`${entry.id} ${entry.version}`);

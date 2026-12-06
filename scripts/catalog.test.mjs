@@ -444,3 +444,60 @@ describe("catalog.mjs check gates every public package", () => {
     assert.equal(res.code, 0, res.stderr);
   });
 });
+
+describe("catalog.mjs optional dependencies and stale pins", () => {
+  it("rejects a public package whose optionalDependencies have no shrinkwrap", async () => {
+    const dir = makeRepo({
+      catalog: { version: 1, plugins: [validEntry("beta")] },
+      plugins: [plugin("beta"), plugin("alpha", { optionalDependencies: { "left-pad": "1.3.0" } })],
+    });
+    const res = await run(dir, ["check"]);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /declares dependencies but ships no npm-shrinkwrap\.json/);
+  });
+
+  async function entryAt(pinned, released) {
+    const registry = await startRegistry({ [`/@wednesdayai%2falpha/${released}`]: sri("r") });
+    try {
+      const dir = makeRepo({
+        catalog: { version: 1, plugins: [validEntry("alpha", { version: pinned })] },
+        plugins: [plugin("alpha", { version: released })],
+      });
+      const ref = commitAll(dir);
+      const before = readFileSync(join(dir, "catalog.json"), "utf8");
+      const res = await run(dir, ["entry", "plugins/alpha", ref], {
+        ...process.env,
+        NPM_REGISTRY_URL: registry.url,
+      });
+      return { res, dir, before };
+    } finally {
+      registry.close();
+    }
+  }
+
+  it("entry refuses to replace a newer pin with an older release", async () => {
+    const { res, dir, before } = await entryAt("1.0.3", "1.0.2");
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /newer version 1\.0\.3/);
+    assert.equal(readFileSync(join(dir, "catalog.json"), "utf8"), before);
+  });
+
+  it("entry refuses to replace a pin whose version cannot be compared", async () => {
+    const { res, dir, before } = await entryAt("not-a-version", "1.0.2");
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /incomparable version not-a-version/);
+    assert.equal(readFileSync(join(dir, "catalog.json"), "utf8"), before);
+  });
+
+  it("entry accepts a same-version retry and an upgrade", async () => {
+    for (const [pinned, released] of [
+      ["1.0.2", "1.0.2"],
+      ["1.0.2", "1.0.10"],
+      ["1.0.0-rc.1", "1.0.0"],
+    ]) {
+      const { res, dir } = await entryAt(pinned, released);
+      assert.equal(res.code, 0, `${pinned} -> ${released}: ${res.stderr}`);
+      assert.equal(readCatalog(dir).plugins[0].version, released);
+    }
+  });
+});
