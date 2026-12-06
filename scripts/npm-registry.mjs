@@ -35,7 +35,11 @@ export async function fetchPublishedVersion({ name, version, timeoutMs = DEFAULT
     return { ok: false, retryable: true, error: `${name}@${version} is not published` };
   }
   if (!response.ok) {
-    return { ok: false, retryable: false, error: `registry fetch failed (${response.status})` };
+    return {
+      ok: false,
+      retryable: isRetryableStatus(response.status),
+      error: `registry fetch failed (${response.status})`,
+    };
   }
   let body;
   try {
@@ -53,4 +57,10 @@ export async function fetchPublishedVersion({ name, version, timeoutMs = DEFAULT
     };
   }
   return { ok: true, integrity, tarball: body.dist.tarball };
+}
+
+// Transient registry/CDN failures are worth retrying after a fresh publish; auth and other
+// client errors are permanent.
+export function isRetryableStatus(status) {
+  return status === 429 || status >= 500;
 }

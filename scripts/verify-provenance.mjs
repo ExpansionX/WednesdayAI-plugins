@@ -14,9 +14,11 @@ import { PolicyError, Verifier, toSignedEntity, toTrustMaterial } from "@sigstor
 import {
   encodePackageName,
   fetchPublishedVersion,
+  isRetryableStatus,
   registryUrl,
   sha512IntegrityToHex,
 } from "./npm-registry.mjs";
+import { matchesSourceRevision } from "./provenance-statement.mjs";
 
 export const SIGNER = {
   repository: "ExpansionX/WednesdayAI-plugins",
@@ -48,7 +50,7 @@ function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function verifyBundle({ bundle: raw, hex, signer }) {
+export async function verifyBundle({ bundle: raw, hex, signer, expectedCommit }) {
   // Fail closed on a malformed digest before any cryptographic work: a short hex could
   // vacuously match an empty subject digest.
   if (typeof hex !== "string" || hex.length !== 128) {
@@ -121,10 +123,16 @@ export async function verifyBundle({ bundle: raw, hex, signer }) {
   });
   if (!matched) return { ok: false, error: digestMismatch };
 
+  // 5. The provenance must name the released revision (not merely this repo's signer): npm
+  //    records the triggering run's GITHUB_SHA, so a run for another commit is rejected.
+  if (!matchesSourceRevision(statement, expectedCommit)) {
+    return { ok: false, error: `attestation source revision does not match ${expectedCommit}` };
+  }
+
   return { ok: true, signerIdentity: identity };
 }
 
-export async function verifyNpmProvenance({ name, version, signer = SIGNER }) {
+export async function verifyNpmProvenance({ name, version, expectedCommit, signer = SIGNER }) {
   const published = await fetchPublishedVersion({ name, version });
   if (!published.ok) return published;
 
@@ -154,7 +162,7 @@ export async function verifyNpmProvenance({ name, version, signer = SIGNER }) {
     if (!response.ok) {
       return {
         ok: false,
-        retryable: false,
+        retryable: isRetryableStatus(response.status),
         error: `attestation fetch failed (${response.status})`,
       };
     }
@@ -175,6 +183,7 @@ export async function verifyNpmProvenance({ name, version, signer = SIGNER }) {
     bundle,
     hex: sha512IntegrityToHex(published.integrity),
     signer,
+    expectedCommit,
   });
   if (!verified.ok) return { ok: false, retryable: false, error: verified.error };
   return { ok: true, integrity: published.integrity, signerIdentity: verified.signerIdentity };
@@ -186,8 +195,11 @@ function sleep(ms) {
 
 async function main(argv) {
   const dir = argv[0];
-  if (!dir) {
-    console.error("verify-provenance: usage: verify-provenance.mjs <plugin-dir>");
+  const expectedCommit = argv[1];
+  if (!dir || !expectedCommit || !/^[0-9a-f]{40}$/.test(expectedCommit)) {
+    console.error(
+      "verify-provenance: usage: verify-provenance.mjs <plugin-dir> <40-hex release sha>",
+    );
     return 1;
   }
   let pkg;
@@ -201,7 +213,7 @@ async function main(argv) {
   // The registry and the attestation API both lag a fresh publish by seconds to minutes.
   let result;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    result = await verifyNpmProvenance({ name: pkg.name, version: pkg.version });
+    result = await verifyNpmProvenance({ name: pkg.name, version: pkg.version, expectedCommit });
     if (result.ok || !result.retryable) break;
     if (attempt < MAX_ATTEMPTS) {
       console.log(`verify-provenance: ${result.error}; retrying (${attempt}/${MAX_ATTEMPTS})`);

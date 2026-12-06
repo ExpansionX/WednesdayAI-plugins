@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // catalog.json lists only published, verified artifacts (ADR 1668 §3). It is written
-// by release CI via `catalog.mjs entry <plugin-dir>` and gated by `catalog.mjs check`.
+// by release CI via `catalog.mjs entry <plugin-dir> <sha>` and gated by `catalog.mjs check`.
 // The field rules mirror core's isRemoteCatalogEntry (src/plugins/catalog.ts): a single
 // invalid entry makes every new client reject the whole feed.
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,11 +101,35 @@ function loadPackages(root) {
   return packages;
 }
 
+const SHA_RE = /^[0-9a-f]{40}$/;
+
+// Reads a file from the tree at <ref> (the released revision), never from the worktree:
+// release CI runs on live main, which can be ahead of the release sha.
+function readAtRef(root, ref, relPath) {
+  return execFileSync("git", ["show", `${ref}:${relPath}`], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function existsAtRef(root, ref, relPath) {
+  try {
+    execFileSync("git", ["cat-file", "-e", `${ref}:${relPath}`], {
+      cwd: root,
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // The trust chain covers the published tarball, not its dependency tree (ADR 1668
 // Consequences): a plugin with runtime dependencies must ship a shrinkwrap.
-function dependencyBlocker(absDir, pkg) {
+function dependencyBlocker(pkg, hasShrinkwrap) {
   if (Object.keys(pkg.dependencies ?? {}).length === 0) return null;
-  if (existsSync(join(absDir, "npm-shrinkwrap.json"))) return null;
+  if (hasShrinkwrap) return null;
   return `${pkg.name} declares dependencies but ships no npm-shrinkwrap.json`;
 }
 
@@ -193,9 +218,16 @@ export function runCheck(root) {
     if (found.manifest?.id !== entry.id) {
       fail(`${found.dir}/openclaw.plugin.json id does not match`);
     }
-    const blocker = dependencyBlocker(found.absDir, found.pkg);
-    if (blocker) fail(blocker);
+    // Dependency/shrinkwrap rules are enforced for every public package below.
   });
+
+  // A public package that is not catalogued yet is still published by release CI, so the
+  // shrinkwrap rule must fail here, not after release-please has already tagged.
+  for (const { absDir, pkg } of packages.values()) {
+    if (pkg.private === true) continue;
+    const blocker = dependencyBlocker(pkg, existsSync(join(absDir, "npm-shrinkwrap.json")));
+    if (blocker) errors.push(`package "${pkg.name}": ${blocker}`);
+  }
 
   if (text !== serializeCatalog(catalog.plugins)) {
     errors.push(CANONICAL_FORM_HINT);
@@ -211,33 +243,30 @@ export function runCheck(root) {
 }
 
 async function runEntry(root, args) {
-  if (args.length !== 1) {
-    console.error("catalog: usage: catalog.mjs entry <plugin-dir>");
+  if (args.length !== 2 || !SHA_RE.test(args[1])) {
+    console.error("catalog: usage: catalog.mjs entry <plugin-dir> <40-hex release sha>");
     return 1;
   }
-  const dir = args[0];
-  const absDir = join(root, dir);
-  const pkgPath = join(absDir, "package.json");
-  const manifestPath = join(absDir, "openclaw.plugin.json");
+  const [dir, ref] = args;
   let pkg;
   let manifest;
   try {
-    pkg = readJson(pkgPath);
+    pkg = JSON.parse(readAtRef(root, ref, `${dir}/package.json`));
   } catch (err) {
-    console.error(`catalog: cannot read ${dir}/package.json: ${err.message}`);
+    console.error(`catalog: cannot read ${dir}/package.json at ${ref}: ${err.message}`);
     return 1;
   }
   try {
-    manifest = readJson(manifestPath);
+    manifest = JSON.parse(readAtRef(root, ref, `${dir}/openclaw.plugin.json`));
   } catch (err) {
-    console.error(`catalog: cannot read ${dir}/openclaw.plugin.json: ${err.message}`);
+    console.error(`catalog: cannot read ${dir}/openclaw.plugin.json at ${ref}: ${err.message}`);
     return 1;
   }
   if (pkg.private === true) {
     console.error(`catalog: ${pkg.name} is a private package`);
     return 1;
   }
-  const blocker = dependencyBlocker(absDir, pkg);
+  const blocker = dependencyBlocker(pkg, existsAtRef(root, ref, `${dir}/npm-shrinkwrap.json`));
   if (blocker) {
     console.error(`catalog: ${blocker}`);
     return 1;
@@ -311,27 +340,26 @@ function runMatrix(root, args) {
   }
   const matrix = [];
   for (const path of paths) {
-    const absDir = join(root, path);
-    let pkg;
-    try {
-      pkg = readJson(join(absDir, "package.json"));
-    } catch (err) {
-      console.error(`catalog: cannot read ${path}/package.json: ${err.message}`);
-      return 1;
-    }
-    if (pkg.private === true) continue;
-    const blocker = dependencyBlocker(absDir, pkg);
-    if (blocker) {
-      console.error(`catalog: ${blocker}`);
-      return 1;
-    }
     // release-please tags against live main, which can be newer than the push that
-    // started this run; publishing must check out the tagged sha, not github.sha.
+    // started this run; publishing and pinning must use the tagged sha, not github.sha.
     const sha = outputs[`${path}--sha`];
-    if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) {
+    if (typeof sha !== "string" || !SHA_RE.test(sha)) {
       console.error(
         `catalog: release-please outputs carry no valid sha for ${path} (expected "${path}--sha")`,
       );
+      return 1;
+    }
+    let pkg;
+    try {
+      pkg = JSON.parse(readAtRef(root, sha, `${path}/package.json`));
+    } catch (err) {
+      console.error(`catalog: cannot read ${path}/package.json at ${sha}: ${err.message}`);
+      return 1;
+    }
+    if (pkg.private === true) continue;
+    const blocker = dependencyBlocker(pkg, existsAtRef(root, sha, `${path}/npm-shrinkwrap.json`));
+    if (blocker) {
+      console.error(`catalog: ${blocker}`);
       return 1;
     }
     matrix.push({ path, ref: sha });
@@ -347,7 +375,7 @@ async function main(argv) {
   if (command === "entry") return runEntry(root, args);
   if (command === "matrix") return runMatrix(root, args);
   console.error(
-    "catalog: usage: catalog.mjs check | entry <plugin-dir> | matrix <paths-json> <outputs-json>",
+    "catalog: usage: catalog.mjs check | entry <plugin-dir> <sha> | matrix <paths-json> <outputs-json>",
   );
   return 1;
 }

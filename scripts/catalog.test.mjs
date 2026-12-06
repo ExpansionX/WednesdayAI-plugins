@@ -1,9 +1,9 @@
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,13 +53,7 @@ function plugin(id, pkgOverrides = {}, extra = {}) {
   };
 }
 
-function makeRepo({ catalog, plugins = [] }) {
-  const dir = mkdtempSync(join(tmpdir(), "wai-catalog-test-"));
-  tempDirs.push(dir);
-  if (catalog !== undefined) {
-    const text = typeof catalog === "string" ? catalog : `${JSON.stringify(catalog, null, 2)}\n`;
-    writeFileSync(join(dir, "catalog.json"), text);
-  }
+function writePlugins(dir, plugins) {
   for (const p of plugins) {
     const pdir = join(dir, "plugins", p.dir);
     mkdirSync(pdir, { recursive: true });
@@ -71,7 +65,46 @@ function makeRepo({ catalog, plugins = [] }) {
       writeFileSync(join(pdir, name), content);
     }
   }
+}
+
+function makeRepo({ catalog, plugins = [] }) {
+  const dir = mkdtempSync(join(tmpdir(), "wai-catalog-test-"));
+  tempDirs.push(dir);
+  if (catalog !== undefined) {
+    const text = typeof catalog === "string" ? catalog : `${JSON.stringify(catalog, null, 2)}\n`;
+    writeFileSync(join(dir, "catalog.json"), text);
+  }
+  writePlugins(dir, plugins);
   return dir;
+}
+
+// Commits the fixture tree and returns the 40-hex sha (the "release sha" under test).
+function commitAll(dir) {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "commit.gpgsign=false", ...args],
+      { cwd: dir, env, encoding: "utf8" },
+    );
+  if (!existsSync(join(dir, ".git"))) git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "fixture");
+  return git("rev-parse", "HEAD").trim();
+}
+
+async function startRegistry(integrityByPath) {
+  const server = createServer((req, res) => {
+    const integrity = integrityByPath[req.url];
+    if (integrity === undefined) {
+      res.writeHead(404).end("{}");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ dist: { integrity, tarball: "http://unused" } }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
 function readCatalog(dir) {
@@ -203,7 +236,8 @@ describe("catalog.mjs entry", () => {
           plugin("beta"),
         ],
       });
-      const res = await run(dir, ["entry", "plugins/alpha"], {
+      const ref = commitAll(dir);
+      const res = await run(dir, ["entry", "plugins/alpha", ref], {
         ...process.env,
         NPM_REGISTRY_URL: `http://127.0.0.1:${port}`,
       });
@@ -234,7 +268,8 @@ describe("catalog.mjs entry", () => {
       plugins: [plugin("alpha"), plugin("secret", { private: true })],
     });
     const before = readFileSync(join(dir, "catalog.json"), "utf8");
-    const res = await run(dir, ["entry", "plugins/secret"]);
+    const ref = commitAll(dir);
+    const res = await run(dir, ["entry", "plugins/secret", ref]);
     assert.equal(res.code, 1);
     assert.match(res.stderr, /is a private package/);
     assert.equal(readFileSync(join(dir, "catalog.json"), "utf8"), before);
@@ -242,21 +277,19 @@ describe("catalog.mjs entry", () => {
 });
 
 describe("catalog.mjs matrix", () => {
-  const SHA_A = "a".repeat(40);
-  const SHA_B = "b".repeat(40);
-
   it("emits {path, ref} rows for publishable paths and drops private ones", async () => {
     const dir = makeRepo({
       catalog: { version: 1, plugins: [validEntry("alpha")] },
       plugins: [plugin("alpha"), plugin("secret", { private: true })],
     });
+    const ref = commitAll(dir);
     const res = await run(dir, [
       "matrix",
       '["plugins/alpha","plugins/secret"]',
-      JSON.stringify({ "plugins/alpha--sha": SHA_A, "plugins/secret--sha": SHA_B }),
+      JSON.stringify({ "plugins/alpha--sha": ref, "plugins/secret--sha": ref }),
     ]);
     assert.equal(res.code, 0, res.stderr);
-    assert.equal(res.stdout, `[{"path":"plugins/alpha","ref":"${SHA_A}"}]\n`);
+    assert.equal(res.stdout, `[{"path":"plugins/alpha","ref":"${ref}"}]\n`);
   });
 
   it("fails when a publishable path has no release-please sha", async () => {
@@ -277,5 +310,137 @@ describe("catalog.mjs matrix", () => {
     const res = await run(dir, ["matrix", '["plugins/alpha"]', "not json"]);
     assert.equal(res.code, 1);
     assert.match(res.stderr, /outputs JSON object/);
+  });
+});
+
+describe("catalog.mjs entry/matrix read the released revision", () => {
+  it("entry pins the version and manifest read at the given ref, not the worktree", async () => {
+    const integrity = sri("alpha-1.0.0");
+    const registry = await startRegistry({ "/@wednesdayai%2falpha/1.0.0": integrity });
+    try {
+      const dir = makeRepo({
+        catalog: { version: 1, plugins: [validEntry("alpha")] },
+        plugins: [
+          plugin(
+            "alpha",
+            { version: "1.0.0" },
+            { manifest: { description: "old", providers: { webSearch: true } } },
+          ),
+        ],
+      });
+      const ref = commitAll(dir);
+      writePlugins(dir, [
+        plugin("alpha", { version: "2.0.0" }, { manifest: { description: "new" } }),
+      ]);
+      const res = await run(dir, ["entry", "plugins/alpha", ref], {
+        ...process.env,
+        NPM_REGISTRY_URL: registry.url,
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(res.stdout, "alpha 1.0.0\n");
+      const entry = readCatalog(dir).plugins[0];
+      assert.equal(entry.version, "1.0.0");
+      assert.equal(entry.description, "old");
+      assert.equal(entry.kind, "web-search");
+      assert.equal(entry.integrity, integrity);
+    } finally {
+      registry.close();
+    }
+  });
+
+  it("entry refuses a ref whose package has dependencies but no shrinkwrap", async () => {
+    const dir = makeRepo({
+      catalog: { version: 1, plugins: [validEntry("alpha")] },
+      plugins: [plugin("alpha", { dependencies: { "left-pad": "1.3.0" } })],
+    });
+    const ref = commitAll(dir);
+    writePlugins(dir, [
+      plugin(
+        "alpha",
+        { dependencies: { "left-pad": "1.3.0" } },
+        { files: { "npm-shrinkwrap.json": "{}\n" } },
+      ),
+    ]);
+    const before = readFileSync(join(dir, "catalog.json"), "utf8");
+    const registry = await startRegistry({});
+    let res;
+    try {
+      res = await run(dir, ["entry", "plugins/alpha", ref], {
+        ...process.env,
+        NPM_REGISTRY_URL: registry.url,
+      });
+    } finally {
+      registry.close();
+    }
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /declares dependencies but ships no npm-shrinkwrap\.json/);
+    assert.equal(readFileSync(join(dir, "catalog.json"), "utf8"), before);
+  });
+
+  it("matrix decides private/shrinkwrap from the tree at the release sha", async () => {
+    const dir = makeRepo({
+      catalog: { version: 1, plugins: [validEntry("alpha")] },
+      plugins: [plugin("alpha"), plugin("secret", { private: true })],
+    });
+    const ref = commitAll(dir);
+    writePlugins(dir, [plugin("secret", { private: false })]);
+    const res = await run(dir, [
+      "matrix",
+      '["plugins/alpha","plugins/secret"]',
+      JSON.stringify({ "plugins/alpha--sha": ref, "plugins/secret--sha": ref }),
+    ]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(res.stdout, `[{"path":"plugins/alpha","ref":"${ref}"}]\n`);
+  });
+
+  it("matrix refuses a dependency without shrinkwrap at the release sha", async () => {
+    const dir = makeRepo({
+      catalog: { version: 1, plugins: [validEntry("alpha")] },
+      plugins: [plugin("alpha", { dependencies: { "left-pad": "1.3.0" } })],
+    });
+    const ref = commitAll(dir);
+    writePlugins(dir, [
+      plugin(
+        "alpha",
+        { dependencies: { "left-pad": "1.3.0" } },
+        { files: { "npm-shrinkwrap.json": "{}\n" } },
+      ),
+    ]);
+    const res = await run(dir, [
+      "matrix",
+      '["plugins/alpha"]',
+      JSON.stringify({ "plugins/alpha--sha": ref }),
+    ]);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /declares dependencies but ships no npm-shrinkwrap\.json/);
+  });
+});
+
+describe("catalog.mjs check gates every public package", () => {
+  it("rejects a public package with dependencies and no shrinkwrap even when it is not catalogued", async () => {
+    const dir = makeRepo({
+      catalog: { version: 1, plugins: [validEntry("beta")] },
+      plugins: [plugin("beta"), plugin("alpha", { dependencies: { "left-pad": "1.3.0" } })],
+    });
+    const res = await run(dir, ["check"]);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /declares dependencies but ships no npm-shrinkwrap\.json/);
+  });
+
+  it("accepts uncatalogued private packages with dependencies and public ones with a shrinkwrap", async () => {
+    const dir = makeRepo({
+      catalog: { version: 1, plugins: [validEntry("beta")] },
+      plugins: [
+        plugin("beta"),
+        plugin("secret", { private: true, dependencies: { "left-pad": "1.3.0" } }),
+        plugin(
+          "alpha",
+          { dependencies: { "left-pad": "1.3.0" } },
+          { files: { "npm-shrinkwrap.json": "{}\n" } },
+        ),
+      ],
+    });
+    const res = await run(dir, ["check"]);
+    assert.equal(res.code, 0, res.stderr);
   });
 });
