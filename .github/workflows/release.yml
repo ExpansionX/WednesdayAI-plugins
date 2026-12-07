@@ -1,0 +1,148 @@
+name: release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One pipeline (ADR 1668 §9): tags created with GITHUB_TOKEN never trigger other workflows,
+# so release-please, publish, provenance verification and the catalog write-back run here.
+# Core pins the signer to release.yml@refs/heads/main: do not rename this file.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+      paths_released: ${{ steps.release.outputs.paths_released }}
+      release_outputs: ${{ toJSON(steps.release.outputs) }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # Separate job so a failure here (checkout, matrix gate) can be recovered with
+  # "Re-run failed jobs": release-please has already tagged and its outputs are kept.
+  matrix:
+    needs: release-please
+    if: needs.release-please.outputs.releases_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish_matrix: ${{ steps.matrix.outputs.value || '[]' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # release-please resolves releases against live main, not github.sha.
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: matrix
+        env:
+          PATHS_RELEASED: ${{ needs.release-please.outputs.paths_released }}
+          RELEASE_OUTPUTS: ${{ needs.release-please.outputs.release_outputs }}
+        run: |
+          matrix="$(node scripts/catalog.mjs matrix "$PATHS_RELEASED" "$RELEASE_OUTPUTS")"
+          echo "value=${matrix}" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: matrix
+    if: needs.matrix.outputs.publish_matrix != '[]'
+    runs-on: ubuntu-latest
+    # Protected environment restricted to main; the npm trusted publisher is bound to it.
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.publish_matrix) }}
+    env:
+      PLUGIN_PATH: ${{ matrix.path }}
+      RELEASE_REF: ${{ matrix.ref }}
+    steps:
+      # npm provenance records this run's GITHUB_SHA, and verify-provenance requires it to equal
+      # the released revision. If main moved on after release-please tagged, fail before publishing.
+      # A re-run keeps the same GITHUB_SHA, so such a release stays unpublished until the next
+      # release PR (or a manual operator publish).
+      - name: Require the run revision to be the released revision
+        run: |
+          if [ "$GITHUB_SHA" != "$RELEASE_REF" ]; then
+            echo "::error::${PLUGIN_PATH}: run revision ${GITHUB_SHA} is not the released revision ${RELEASE_REF}; not publishing"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          # Publish the tagged tree: release-please tags live main, which can be
+          # newer than the triggering push (github.sha) when runs queue.
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # npm trusted publishing (OIDC) needs npm >= 11.5.1; no NPM_TOKEN is used.
+      - run: npm install -g npm@11 pnpm@10.23.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "./${PLUGIN_PATH}" run --if-present build
+      - name: Publish with provenance
+        working-directory: ${{ matrix.path }}
+        run: |
+          NAME=$(node -p 'require("./package.json").name')
+          VERSION=$(node -p 'require("./package.json").version')
+          if npm view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
+            echo "${NAME}@${VERSION} already published; skipping (re-run)"
+          else
+            npm publish --provenance --access public
+          fi
+      - name: Verify provenance
+        run: node scripts/verify-provenance.mjs "${PLUGIN_PATH}" "${RELEASE_REF}"
+
+  catalog:
+    needs: [matrix, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Write back pinned catalog entries
+        env:
+          PUBLISH_MATRIX: ${{ needs.matrix.outputs.publish_matrix }}
+        run: |
+          rows="$(echo "$PUBLISH_MATRIX" | jq -r '.[] | "\(.path) \(.ref)"')"
+          summary=""
+          while read -r path ref; do
+            line=$(node scripts/catalog.mjs entry "$path" "$ref")
+            summary="${summary:+$summary, }${line}"
+          done <<< "$rows"
+          node scripts/catalog.mjs check
+          if git diff --quiet -- catalog.json; then
+            echo "catalog.json unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add catalog.json
+          git commit -m "chore(catalog): ${summary}"
+          # GITHUB_TOKEN pushes do not retrigger workflows, so write-backs converge.
+          git fetch origin main
+          git rebase origin/main
+          git push origin HEAD:main

@@ -2,7 +2,7 @@
 
 The `catalog.json` `kind` field is a **category string** used by the CLI to group plugins in `plugins list` output. It is NOT the same as the manifest `kind` field (which is `PluginKind`, currently only `"memory"`).
 
-## Derivation mapping (implemented by `scripts/generate-catalog.mjs` in task 003)
+## Derivation mapping (implemented by `deriveCatalogKind` in `scripts/catalog.mjs`)
 
 The CI catalog generator DERIVES the catalog `kind` from the plugin's manifest capabilities:
 
@@ -21,4 +21,4 @@ The catalog `kind` is a display concern; the manifest `kind` is a runtime concer
 
 ## Adding a new category
 
-If a new provider type (e.g. `providers.imageGen`) is added to the manifest, add a new mapping row here and in `generate-catalog.mjs`. The `else → "misc"` catch-all ensures unknown plugins still appear in the catalog.
+If a new provider type (e.g. `providers.imageGen`) is added to the manifest, add a new mapping row here and in `deriveCatalogKind` in `scripts/catalog.mjs` (`scripts/generate-catalog.mjs` is only a shim that points at `catalog.mjs`). The `else → "misc"` catch-all ensures unknown plugins still appear in the catalog.
