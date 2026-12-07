@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2 (2026-12-07)
+
+## What's Changed
+* chore(ci): skip draft PRs in CI; CodeRabbit reviews once per round by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/7
+* fix(release): land the ADR 1668 release pipeline (supersedes #13) by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/14
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/brave-search-v1.0.1...brave-search-v1.0.2
+
 ## 1.0.1 (2026-07-24)
 
 ## What's Changed
