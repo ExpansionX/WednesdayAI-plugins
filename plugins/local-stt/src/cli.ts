@@ -105,15 +105,16 @@ async function activate(unit: UnitFile): Promise<void> {
 }
 
 /** True when the stop failed only because the service was not installed or not loaded. */
-export function alreadyStopped(err: unknown): boolean {
+export function alreadyStopped(err: unknown, platform = process.platform): boolean {
   const { stderr = "", code } = err as { stderr?: string; code?: unknown };
-  return (
-    (/Unit \S+ (does not exist|not loaded)/i.test(stderr) &&
-      !/Failed to connect to bus/i.test(stderr)) ||
-    /Could not find service|No such process/i.test(stderr) ||
+  if (/Failed to connect to bus/i.test(stderr)) {
+    return false;
+  }
+  if (platform === "darwin") {
     // launchctl bootout: 3 = no such process, 113 = service not found.
-    (process.platform === "darwin" && (code === 3 || code === 113))
-  );
+    return code === 3 || code === 113 || /Could not find service|No such process/i.test(stderr);
+  }
+  return /Unit \S+ (does not exist|not loaded)/i.test(stderr);
 }
 
 async function deactivate(): Promise<void> {

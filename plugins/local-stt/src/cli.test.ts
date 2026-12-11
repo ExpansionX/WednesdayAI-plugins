@@ -64,6 +64,13 @@ describe("alreadyStopped", () => {
       false,
     );
     expect(alreadyStopped(new Error("spawn systemctl ENOENT"))).toBe(false);
+    expect(alreadyStopped({ stderr: "Failed to connect to bus: No such process" }, "linux")).toBe(
+      false,
+    );
+    expect(alreadyStopped({ stderr: "No such process" }, "linux")).toBe(false);
+    expect(
+      alreadyStopped({ stderr: "Boot-out failed: 3: No such process", code: 3 }, "darwin"),
+    ).toBe(true);
   });
 });
 
