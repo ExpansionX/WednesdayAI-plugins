@@ -4,8 +4,8 @@ Transcribes dictation and voice notes on your own hardware with NVIDIA Parakeet 
 of a cloud speech service.
 
 The model runs in **wednesdayai-stt**, a small service of its own (a systemd user unit on Linux, a
-launchd agent on macOS). It never loads into the gateway process, so its memory (about 1 to 2 GB)
-stays out of the gateway, it keeps running across gateway restarts, and it can run on another
+launchd agent on macOS). It never loads into the gateway process, so its memory
+stays out of the gateway (about 300 MB resident on Apple silicon), it keeps running across gateway restarts, and it can run on another
 machine with a better GPU.
 
 It uses the same engine and model as Orca: [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)
