@@ -53,3 +53,36 @@ export async function loadEngine(modelPath: string): Promise<Engine> {
   const model = await transcribe.TranscribeModel.load(modelPath);
   return createEngine(model);
 }
+
+/** One live stream's Silero state; feed and flush return per-frame speech probabilities. */
+export type VadStream = {
+  streamFeed(pcm: Float32Array): Promise<{ probs: number[] }>;
+  streamFlush(): Promise<{ probs: number[] }>;
+  dispose(): void;
+};
+
+export type Vad = { readonly frameSamples: number; open(): VadStream };
+
+/** Silero VAD for pause detection; tiny and per-frame, so it stays on the CPU. */
+export async function loadVad(path: string, sampleRate: number): Promise<Vad> {
+  const transcribe = await import("transcribe-cpp");
+  const model = await transcribe.TranscribeModel.load(path, { backend: "cpu" });
+  if (model.vadInfo.sampleRate !== sampleRate) {
+    model.dispose();
+    throw new Error(
+      `Silero VAD runs at ${model.vadInfo.sampleRate} Hz; the speech model takes ${sampleRate} Hz`,
+    );
+  }
+  return {
+    frameSamples: model.vadInfo.frameSamples,
+    open: () => {
+      const session = model.createVadSession({ nThreads: 1 });
+      return {
+        // The binding borrows the PCM until the call settles, so it gets its own copy.
+        streamFeed: (pcm) => session.streamFeed(new Float32Array(pcm)),
+        streamFlush: () => session.streamFlush(),
+        dispose: () => session.dispose(),
+      };
+    },
+  };
+}

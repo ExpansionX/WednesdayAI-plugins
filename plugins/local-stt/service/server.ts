@@ -1,15 +1,18 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
 import { Readable } from "node:stream";
+import { WebSocketServer } from "ws";
 import { decodeAudio, UnsupportedAudioError } from "./audio.ts";
-import type { Engine } from "./engine.ts";
+import type { Engine, Vad } from "./engine.ts";
+import { realtimeParams, RealtimeStream } from "./realtime.ts";
 
 /** OpenAI's own upload limit; a dictation take is far smaller. */
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 export type ServiceState =
   | { status: "loading" }
-  | { status: "ready"; engine: Engine }
+  | { status: "ready"; engine: Engine; vad: Vad }
   | { status: "failed"; error: string };
 
 export type ServerOptions = {
@@ -103,8 +106,13 @@ async function transcription(
   send(res, 200, { text });
 }
 
+function refuseUpgrade(socket: Duplex, status: number, message: string): void {
+  socket.end(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
 export function createSttServer(opts: ServerOptions): Server {
-  return createServer((req, res) => {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  const server = createServer((req, res) => {
     const path = (req.url ?? "/").split("?")[0];
     const state = opts.state();
     if (req.method === "GET" && path === "/healthz") {
@@ -143,4 +151,48 @@ export function createSttServer(opts: ServerOptions): Server {
     }
     sendError(res, 404, "Not found");
   });
+
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", "http://local");
+    if (url.pathname !== "/v1/realtime") {
+      refuseUpgrade(socket, 404, "Not Found");
+      return;
+    }
+    if (!authorized(req, opts.token)) {
+      refuseUpgrade(socket, 401, "Unauthorized");
+      return;
+    }
+    const state = opts.state();
+    if (state.status !== "ready") {
+      refuseUpgrade(socket, 503, "Service Unavailable");
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      const stream = new RealtimeStream(
+        { send: (text) => ws.send(text), close: () => ws.close() },
+        state.engine,
+        state.vad,
+        realtimeParams(url),
+        opts.log,
+      );
+      ws.on("message", (data, isBinary) => {
+        if (isBinary) {
+          stream.audio(Buffer.isBuffer(data) ? data : Buffer.concat(data as Buffer[]));
+          return;
+        }
+        let message: { type?: unknown } = {};
+        try {
+          message = JSON.parse(String(data)) as { type?: unknown };
+        } catch {
+          // Not JSON: ignored, like any unknown control message.
+        }
+        if (message.type === "commit") {
+          stream.commit();
+        }
+      });
+      ws.on("close", () => stream.close());
+      ws.on("error", () => stream.close());
+    });
+  });
+  return server;
 }

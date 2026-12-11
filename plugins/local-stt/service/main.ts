@@ -3,8 +3,8 @@
 // Started as `node service/main.ts` (Node 24 strips the types).
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { loadEngine } from "./engine.ts";
-import { DEFAULT_MODEL_ID, ensureModel, findModel } from "./models.ts";
+import { loadEngine, loadVad } from "./engine.ts";
+import { DEFAULT_MODEL_ID, ensureModel, findModel, SILERO_VAD } from "./models.ts";
 import { createSttServer, type ServiceState } from "./server.ts";
 import { sttPaths } from "./paths.ts";
 
@@ -31,21 +31,25 @@ server.listen(Number(values.port), values.host, () =>
   log(`listening on http://${values.host}:${values.port}`),
 );
 
-ensureModel(model, paths.modelsDir, log)
-  .then(loadEngine)
-  .then(
-    (engine) => {
-      state = { status: "ready", engine };
-      log(`ready: ${model.id} on ${engine.backend}`);
-    },
-    (err: unknown) => {
-      state = { status: "failed", error: String(err) };
-      log(`model failed to load: ${String(err)}`);
-      // Exit so the unit's restart policy retries (a cut download, a busy GPU at boot).
-      process.exitCode = 1;
-      server.close();
-    },
-  );
+async function load() {
+  const engine = await loadEngine(await ensureModel(model, paths.modelsDir, log));
+  const vad = await loadVad(await ensureModel(SILERO_VAD, paths.modelsDir, log), engine.sampleRate);
+  return { engine, vad };
+}
+
+load().then(
+  ({ engine, vad }) => {
+    state = { status: "ready", engine, vad };
+    log(`ready: ${model.id} on ${engine.backend}`);
+  },
+  (err: unknown) => {
+    state = { status: "failed", error: String(err) };
+    log(`model failed to load: ${String(err)}`);
+    // Exit so the unit's restart policy retries (a cut download, a busy GPU at boot).
+    process.exitCode = 1;
+    server.close();
+  },
+);
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => server.close(() => process.exit(0)));

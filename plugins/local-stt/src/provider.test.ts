@@ -12,7 +12,18 @@ async function service(engine: Engine) {
   const server = createSttServer({
     token: "tok",
     modelId: "parakeet-tdt-0.6b-v3",
-    state: () => ({ status: "ready", engine }),
+    state: () => ({
+      status: "ready",
+      engine,
+      vad: {
+        frameSamples: 512,
+        open: () => ({
+          streamFeed: async () => ({ probs: [] }),
+          streamFlush: async () => ({ probs: [] }),
+          dispose: () => {},
+        }),
+      },
+    }),
     log: () => {},
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

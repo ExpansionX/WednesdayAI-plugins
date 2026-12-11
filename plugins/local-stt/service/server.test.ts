@@ -20,6 +20,15 @@ async function start(state: ServiceState) {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+const noVad = {
+  frameSamples: 512,
+  open: () => ({
+    streamFeed: async () => ({ probs: [] }),
+    streamFlush: async () => ({ probs: [] }),
+    dispose: () => {},
+  }),
+};
+
 function fakeEngine(calls: TranscribeRequest[]): Engine {
   return {
     sampleRate: 16_000,
@@ -64,7 +73,7 @@ describe("wednesdayai-stt server", () => {
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ status: "loading" });
     close?.();
-    const ready = await start({ status: "ready", engine: fakeEngine([]) });
+    const ready = await start({ status: "ready", engine: fakeEngine([]), vad: noVad });
     expect(await (await fetch(`${ready}/healthz`)).json()).toEqual({
       status: "ready",
       model: "parakeet-tdt-0.6b-v3",
@@ -73,7 +82,7 @@ describe("wednesdayai-stt server", () => {
   });
 
   it("rejects a transcription without the bearer token", async () => {
-    const url = await start({ status: "ready", engine: fakeEngine([]) });
+    const url = await start({ status: "ready", engine: fakeEngine([]), vad: noVad });
     const res = await fetch(`${url}/v1/audio/transcriptions`, { method: "POST", body: upload() });
     expect(res.status).toBe(401);
   });
@@ -90,7 +99,7 @@ describe("wednesdayai-stt server", () => {
 
   it("transcribes an OpenAI-style upload, passing language and vocabulary terms", async () => {
     const calls: TranscribeRequest[] = [];
-    const url = await start({ status: "ready", engine: fakeEngine(calls) });
+    const url = await start({ status: "ready", engine: fakeEngine(calls), vad: noVad });
     const res = await fetch(`${url}/v1/audio/transcriptions`, {
       method: "POST",
       headers: auth,
@@ -108,7 +117,7 @@ describe("wednesdayai-stt server", () => {
   });
 
   it("returns plain text for response_format=text", async () => {
-    const url = await start({ status: "ready", engine: fakeEngine([]) });
+    const url = await start({ status: "ready", engine: fakeEngine([]), vad: noVad });
     const res = await fetch(`${url}/v1/audio/transcriptions`, {
       method: "POST",
       headers: auth,
@@ -118,7 +127,7 @@ describe("wednesdayai-stt server", () => {
   });
 
   it("answers 400 when the file field is missing", async () => {
-    const url = await start({ status: "ready", engine: fakeEngine([]) });
+    const url = await start({ status: "ready", engine: fakeEngine([]), vad: noVad });
     const form = new FormData();
     form.append("model", "x");
     const res = await fetch(`${url}/v1/audio/transcriptions`, {

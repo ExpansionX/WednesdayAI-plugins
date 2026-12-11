@@ -27,11 +27,25 @@ wednesdayai gateway restart
 2. writes and starts the `wednesdayai-stt` unit, listening on `127.0.0.1:8178`,
 3. adds `WEDNESDAYAI_STT_TOKEN` to `~/.openclaw/.env`, so the gateway can call it.
 
-On its first start the service downloads the model (740 MB) into `~/.openclaw/stt/models/`.
+On its first start the service downloads the model (740 MB) and Silero VAD (1 MB) into `~/.openclaw/stt/models/`.
 `wednesdayai stt status` says `loading` until it is ready, then names the compute backend.
 
-Once the token is set, the gateway picks `local-stt` ahead of the cloud providers for audio.
-To pin it explicitly, list it under `tools.media.audio.models`.
+Once the token is set, the gateway picks `local-stt` ahead of the cloud providers for buffered
+audio (voice notes, batch dictation). To pin it explicitly, list it under `tools.media.audio.models`.
+
+For live Dictate and Voice mode, make it the streaming speech-to-text provider:
+
+```json5
+{
+  talk: {
+    conversation: { enabled: true, sttProvider: "local-stt" },
+  },
+}
+```
+
+`talk.providers.local-stt` takes the same `baseUrl` and `apiKey` as below. Voice mode ends a
+turn after `talk.conversation.endOfTurnSilenceMs` of silence (Silero VAD finds the pauses);
+Dictate shows text phrase by phrase and gives the whole take when you stop.
 
 ### Options
 
@@ -58,5 +72,4 @@ which takes a SecretRef.
 
 ## Not yet
 
-Live streaming (Voice mode and live dictation) and the tidy-up pass with your pronunciation
-dictionary and optional AI cleanup come in the next releases.
+The tidy-up pass, with your pronunciation dictionary and optional AI cleanup, comes next.
