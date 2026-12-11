@@ -1,0 +1,62 @@
+# Local speech-to-text
+
+Transcribes dictation and voice notes on your own hardware with NVIDIA Parakeet TDT v3, instead
+of a cloud speech service.
+
+The model runs in **wednesdayai-stt**, a small service of its own (a systemd user unit on Linux, a
+launchd agent on macOS). It never loads into the gateway process, so its memory (about 1 to 2 GB)
+stays out of the gateway, it keeps running across gateway restarts, and it can run on another
+machine with a better GPU.
+
+It uses the same engine and model as Orca: [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)
+(MIT; Metal on Apple silicon, Vulkan or CPU on Linux) with handy-computer's Parakeet GGUF, pinned
+by revision and SHA-256.
+
+## Install
+
+```sh
+wednesdayai plugins install @wednesdayai/local-stt
+wednesdayai gateway restart
+wednesdayai stt install
+wednesdayai gateway restart
+```
+
+`wednesdayai stt install`:
+
+1. creates a random bearer token in `~/.openclaw/stt/token` (mode 600),
+2. writes and starts the `wednesdayai-stt` unit, listening on `127.0.0.1:8178`,
+3. adds `WEDNESDAYAI_STT_TOKEN` to `~/.openclaw/.env`, so the gateway can call it.
+
+On its first start the service downloads the model (740 MB) into `~/.openclaw/stt/models/`.
+`wednesdayai stt status` says `loading` until it is ready, then names the compute backend.
+
+Once the token is set, the gateway picks `local-stt` ahead of the cloud providers for audio.
+To pin it explicitly, list it under `tools.media.audio.models`.
+
+### Options
+
+| Flag           | Default                |                                              |
+| -------------- | ---------------------- | -------------------------------------------- |
+| `--host`       | `127.0.0.1`            | Use the LAN address to serve other machines. |
+| `--port`       | `8178`                 |                                              |
+| `--model`      | `parakeet-tdt-0.6b-v3` | `parakeet-tdt-0.6b-v2` is English only.      |
+| `--memory-max` | `3G`                   | systemd `MemoryMax` (Linux only).            |
+
+When the service is not on `127.0.0.1:8178`, set `models.providers.local-stt.baseUrl` to
+`http://<host>:<port>/v1`. The token can also come from `models.providers.local-stt.apiKey`,
+which takes a SecretRef.
+
+`wednesdayai stt uninstall` stops and removes the unit; the model and token stay.
+
+## Service API
+
+- `GET /healthz`: `{ status: "loading" | "ready" | "failed", model, backend? }`, no token.
+- `POST /v1/audio/transcriptions`: OpenAI-compatible multipart upload (`file`, `model`,
+  optional `language`, `response_format=text`), bearer token required. Repeat a `vocabulary`
+  field for each name or term to spell exactly. WAV is decoded directly; other formats
+  (ogg, webm, mp3, m4a) need `ffmpeg` on the service's `PATH`.
+
+## Not yet
+
+Live streaming (Voice mode and live dictation) and the tidy-up pass with your pronunciation
+dictionary and optional AI cleanup come in the next releases.

@@ -1,0 +1,52 @@
+// wednesdayai-stt: the local speech-to-text service. Runs as its own OS service unit
+// (systemd user unit or launchd agent), never inside the gateway process.
+// Started as `node service/main.ts` (Node 24 strips the types).
+import { readFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { loadEngine } from "./engine.ts";
+import { DEFAULT_MODEL_ID, ensureModel, findModel } from "./models.ts";
+import { createSttServer, type ServiceState } from "./server.ts";
+import { sttPaths } from "./paths.ts";
+
+const { values } = parseArgs({
+  options: {
+    host: { type: "string", default: "127.0.0.1" },
+    port: { type: "string", default: "8178" },
+    model: { type: "string", default: DEFAULT_MODEL_ID },
+    "state-dir": { type: "string" },
+  },
+});
+
+const log = (line: string) => process.stderr.write(`[wednesdayai-stt] ${line}\n`);
+const paths = sttPaths(values["state-dir"]);
+const model = findModel(values.model);
+const token = (await readFile(paths.tokenFile, "utf8")).trim();
+if (!token) {
+  throw new Error(`Empty token file ${paths.tokenFile}; run \`wednesdayai stt install\``);
+}
+
+let state: ServiceState = { status: "loading" };
+const server = createSttServer({ token, modelId: model.id, state: () => state, log });
+server.listen(Number(values.port), values.host, () =>
+  log(`listening on http://${values.host}:${values.port}`),
+);
+
+ensureModel(model, paths.modelsDir, log)
+  .then(loadEngine)
+  .then(
+    (engine) => {
+      state = { status: "ready", engine };
+      log(`ready: ${model.id} on ${engine.backend}`);
+    },
+    (err: unknown) => {
+      state = { status: "failed", error: String(err) };
+      log(`model failed to load: ${String(err)}`);
+      // Exit so the unit's restart policy retries (a cut download, a busy GPU at boot).
+      process.exitCode = 1;
+      server.close();
+    },
+  );
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => server.close(() => process.exit(0)));
+}
