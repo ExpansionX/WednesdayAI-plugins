@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -26,6 +26,13 @@ describe("ensureModel", () => {
     await ensureModel(model, dir, () => {}, (async () => {
       throw new Error("fetched again");
     }) as unknown as typeof fetch);
+  });
+
+  it("replaces a cached file of the right size whose hash differs", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "stt-models-"));
+    await writeFile(join(dir, model.file), Buffer.from("FAKE gguf weights"));
+    const path = await ensureModel(model, dir, () => {}, fetchBody(body));
+    expect(await readFile(path)).toEqual(body);
   });
 
   it("refuses and removes a download whose hash differs", async () => {

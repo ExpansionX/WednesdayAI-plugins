@@ -5,6 +5,9 @@ export type Pcm = { samples: Float32Array; sampleRate: number };
 
 export class UnsupportedAudioError extends Error {}
 
+/** One upload decodes to at most this much audio; a dictation take or voice note is far shorter. */
+export const MAX_AUDIO_SECONDS = 600;
+
 /** PCM16 or float32 WAV, any rate and channel count, downmixed to mono. */
 export function decodeWav(bytes: Uint8Array): Pcm | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -36,8 +39,10 @@ export function decodeWav(bytes: Uint8Array): Pcm | null {
         format = view.getUint16(body + 24, true);
       }
     } else if (id === "data") {
-      if (!channels || !sampleRate) {
-        return null;
+      if (channels < 1 || channels > 8 || sampleRate < 8_000 || sampleRate > 192_000) {
+        throw new UnsupportedAudioError(
+          `WAV with ${channels} channels at ${sampleRate} Hz is not supported`,
+        );
       }
       const pcm16 = format === 1 && bits === 16;
       const float32 = format === 3 && bits === 32;
@@ -46,6 +51,9 @@ export function decodeWav(bytes: Uint8Array): Pcm | null {
       }
       const frameBytes = (bits / 8) * channels;
       const frames = Math.floor(size / frameBytes);
+      if (frames / sampleRate > MAX_AUDIO_SECONDS) {
+        throw new UnsupportedAudioError(`Audio is longer than ${MAX_AUDIO_SECONDS / 60} minutes`);
+      }
       const samples = new Float32Array(frames);
       for (let i = 0; i < frames; i++) {
         let sum = 0;
@@ -90,6 +98,8 @@ export function decodeWithFfmpeg(bytes: Uint8Array, rate: number, bin = "ffmpeg"
         "error",
         "-i",
         "pipe:0",
+        "-t",
+        String(MAX_AUDIO_SECONDS),
         "-f",
         "f32le",
         "-ac",

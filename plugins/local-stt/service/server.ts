@@ -1,7 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { Readable } from "node:stream";
 import { WebSocketServer } from "ws";
 import { decodeAudio, UnsupportedAudioError } from "./audio.ts";
 import type { Engine, Vad } from "./engine.ts";
@@ -9,6 +8,28 @@ import { realtimeParams, RealtimeStream } from "./realtime.ts";
 
 /** OpenAI's own upload limit; a dictation take is far smaller. */
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+/** Room for the multipart boundaries and the small text fields beside the file. */
+const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+
+/** The request body, or null once it passes `limit` bytes (the rest is not read). */
+function readLimited(req: IncomingMessage, limit: number): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        req.removeAllListeners("data");
+        req.resume();
+        resolve(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
 
 export type ServiceState =
   | { status: "loading" }
@@ -56,17 +77,17 @@ async function transcription(
   res: ServerResponse,
   engine: Engine,
 ): Promise<void> {
-  const declared = Number(req.headers["content-length"] ?? 0);
-  if (declared > MAX_UPLOAD_BYTES) {
+  // Read at most the limit before parsing, whatever Content-Length says (or a chunked upload omits).
+  const body = await readLimited(req, MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES);
+  if (!body) {
     sendError(res, 413, "Audio is larger than 25 MB");
     return;
   }
   const request = new Request("http://local/", {
     method: "POST",
-    headers: req.headers as Record<string, string>,
-    body: Readable.toWeb(req) as ReadableStream,
-    duplex: "half",
-  } as RequestInit);
+    headers: { "content-type": req.headers["content-type"] ?? "" },
+    body: new Uint8Array(body),
+  });
   let form: FormData;
   try {
     form = await request.formData();
@@ -108,6 +129,16 @@ async function transcription(
 
 function refuseUpgrade(socket: Duplex, status: number, message: string): void {
   socket.end(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
+const realtimeServers = new WeakMap<Server, WebSocketServer>();
+
+/** Stops listening and drops live streams, which `server.close()` alone would wait on forever. */
+export function stopSttServer(server: Server, done: () => void): void {
+  for (const client of realtimeServers.get(server)?.clients ?? []) {
+    client.terminate();
+  }
+  server.close(() => done());
 }
 
 export function createSttServer(opts: ServerOptions): Server {
@@ -153,7 +184,13 @@ export function createSttServer(opts: ServerOptions): Server {
   });
 
   server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://local");
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://local");
+    } catch {
+      refuseUpgrade(socket, 400, "Bad Request");
+      return;
+    }
     if (url.pathname !== "/v1/realtime") {
       refuseUpgrade(socket, 404, "Not Found");
       return;
@@ -180,13 +217,17 @@ export function createSttServer(opts: ServerOptions): Server {
           stream.audio(Buffer.isBuffer(data) ? data : Buffer.concat(data as Buffer[]));
           return;
         }
-        let message: { type?: unknown } = {};
+        let message: unknown;
         try {
-          message = JSON.parse(String(data)) as { type?: unknown };
+          message = JSON.parse(String(data));
         } catch {
           // Not JSON: ignored, like any unknown control message.
         }
-        if (message.type === "commit") {
+        if (
+          typeof message === "object" &&
+          message !== null &&
+          (message as { type?: unknown }).type === "commit"
+        ) {
           stream.commit();
         }
       });
@@ -194,5 +235,6 @@ export function createSttServer(opts: ServerOptions): Server {
       ws.on("error", () => stream.close());
     });
   });
+  realtimeServers.set(server, wss);
   return server;
 }

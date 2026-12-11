@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { loadEngine, loadVad } from "./engine.ts";
 import { DEFAULT_MODEL_ID, ensureModel, findModel, SILERO_VAD } from "./models.ts";
-import { createSttServer, type ServiceState } from "./server.ts";
+import { createSttServer, stopSttServer, type ServiceState } from "./server.ts";
 import { sttPaths } from "./paths.ts";
 
 const { values } = parseArgs({
@@ -52,5 +52,9 @@ load().then(
 );
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
-  process.on(signal, () => server.close(() => process.exit(0)));
+  process.on(signal, () => {
+    stopSttServer(server, () => process.exit(0));
+    // A decode stuck in native code must not hold the stop past the supervisor's patience.
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
 }

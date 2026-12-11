@@ -45,4 +45,25 @@ describe("PauseSegmenter", () => {
     expect(phrases).toHaveLength(2);
     expect(phrases.every((p) => p.kind === "phrase" && !p.pause)).toBe(true);
   });
+
+  const BOUND = Math.ceil((20 * RATE) / FRAME); // 625 frames
+
+  it.each([BOUND - 1, BOUND, BOUND + 1])(
+    "never yields an empty phrase around the decode bound (%i frames)",
+    (n) => {
+      const phrases = run(speech(n)).filter((e) => e.kind === "phrase");
+      expect(phrases.length).toBeGreaterThan(0);
+      expect(phrases.every((p) => p.kind === "phrase" && p.samples.length > 0)).toBe(true);
+    },
+  );
+
+  it("ends the turn with no audio when the pause comes right after a decode-bound cut", () => {
+    const events = run([...speech(BOUND), ...silence(20)]);
+    expect(events.at(-1)).toMatchObject({ kind: "phrase", pause: true });
+    expect((events.at(-1) as { samples: Float32Array }).samples.length).toBe(0);
+  });
+
+  it("drops 20 s of near-threshold hum after a single loud frame", () => {
+    expect(run([0.9, ...Array.from({ length: BOUND + 10 }, () => 0.4)])).toEqual([]);
+  });
 });

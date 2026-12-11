@@ -88,8 +88,12 @@ export async function ensureModel(
 ): Promise<string> {
   const path = join(dir, model.file);
   const existing = await stat(path).catch(() => null);
-  if (existing?.size === model.sizeBytes) {
+  // Hashed on every start (about 2 s for Parakeet): a damaged file never reaches the native loader.
+  if (existing?.size === model.sizeBytes && (await sha256Of(path)) === model.sha256) {
     return path;
+  }
+  if (existing) {
+    log(`${path} does not match its pinned hash; downloading it again`);
   }
   await mkdir(dir, { recursive: true });
   const partial = `${path}.partial`;

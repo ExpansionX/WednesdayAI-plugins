@@ -1,7 +1,8 @@
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Engine, Vad } from "../service/engine.ts";
-import { createSttServer } from "../service/server.ts";
+import { WebSocket } from "ws";
+import { createSttServer, stopSttServer } from "../service/server.ts";
 import { createLocalRealtimeProvider, realtimeUrl } from "./realtime-provider.ts";
 
 // A fake Silero: a frame is speech when it is loud. The real engine and VAD run in the Mac check.
@@ -148,5 +149,27 @@ describe("local-stt realtime provider against the real service", () => {
         locale: "en-AU",
       }),
     ).toBe("ws://box:8178/v1/realtime?mode=vad&silence_ms=700&language=en");
+  });
+
+  it("survives a null control frame and drops live streams on shutdown", async () => {
+    const server = createSttServer({
+      token: "tok",
+      modelId: "parakeet-tdt-0.6b-v3",
+      state: () => ({ status: "ready", engine, vad: fakeVad }),
+      log: () => {},
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/v1/realtime`, {
+      headers: { authorization: "Bearer tok" },
+    });
+    await new Promise((resolve) => ws.on("open", resolve));
+    ws.send("null");
+    ws.send("[]");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    const closed = new Promise((resolve) => ws.on("close", resolve));
+    await new Promise<void>((resolve) => stopSttServer(server, resolve));
+    await closed;
   });
 });

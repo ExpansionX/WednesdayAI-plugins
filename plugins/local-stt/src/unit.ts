@@ -20,7 +20,9 @@ export type ServiceSpec = {
 export type UnitFile = { path: string; content: string };
 
 function systemdQuote(arg: string): string {
-  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `"${arg.replace(/(["\\])/g, "\\$1")}"`;
+  // systemd expands %-specifiers even inside quotes; %% is a literal percent sign.
+  const literal = arg.replace(/%/g, "%%");
+  return /^[\w@%+=:,./-]+$/.test(literal) ? literal : `"${literal.replace(/(["\\])/g, "\\$1")}"`;
 }
 
 export function systemdUnit(spec: ServiceSpec, home = homedir()): UnitFile {

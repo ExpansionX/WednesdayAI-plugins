@@ -5,8 +5,7 @@ export const DEFAULT_BASE_URL = `http://127.0.0.1:${DEFAULT_PORT}/v1`;
 export const DEFAULT_MODEL = "parakeet-tdt-0.6b-v3";
 
 // WednesdayAI-core's media-understanding provider contract (src/media-understanding/types.ts,
-// src/plugins/media-understanding-provider-types.ts). Spelled out here because the npm
-// `openclaw` dev types predate the fork's label/envVars/autoDetectOrder fields.
+// src/plugins/media-understanding-provider-types.ts), spelled out for the fields this plugin uses.
 export type AudioRequest = {
   buffer: Buffer;
   fileName: string;

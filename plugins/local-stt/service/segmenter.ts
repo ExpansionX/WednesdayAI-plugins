@@ -14,7 +14,10 @@ const MAX_PHRASE_SECONDS = 20;
 
 export type SegmentEvent =
   | { kind: "speech-start" }
-  /** `pause`: the speaker stopped (an end of turn). Otherwise the phrase hit the decode bound or input ended. */
+  /**
+   * `pause`: the speaker stopped (an end of turn). Otherwise the phrase hit the decode bound or input
+   * ended. A pause right after a decode-bound cut ends the turn with no new audio: `samples` is empty.
+   */
   | { kind: "phrase"; samples: Float32Array; pause: boolean };
 
 export type SegmenterOptions = {
@@ -98,9 +101,14 @@ export class PauseSegmenter {
       if (this.silentFrames >= this.pauseFrames) {
         events.push(...this.endPhrase(true));
       } else if (this.phrase.length >= this.maxPhraseFrames) {
-        // Still speaking: decode what there is and carry on in the same utterance.
-        events.push({ kind: "phrase", samples: concat(this.phrase), pause: false });
-        this.phrase = [];
+        if (this.speechFrames >= this.minSpeechFrames) {
+          // Still speaking: decode what there is and carry on in the same utterance.
+          events.push({ kind: "phrase", samples: concat(this.phrase), pause: false });
+          this.phrase = [];
+        } else {
+          // 20 s of not-quite-speech (a hum near the threshold) is noise, not a phrase.
+          this.reset();
+        }
       }
     }
     this.unscored = this.unscored.slice(Math.min(offset, this.unscored.length));
@@ -118,14 +126,23 @@ export class PauseSegmenter {
   private endPhrase(pause: boolean): SegmentEvent[] {
     const real = this.speechFrames >= this.minSpeechFrames;
     // Trailing pause frames carry no speech; keep a little of it as the model's end context.
-    const keep = pause
-      ? this.phrase.length - this.pauseFrames + this.prerollFrames
-      : this.phrase.length;
-    const samples = concat(this.phrase.slice(0, Math.max(1, keep)));
+    // After a decode-bound cut the phrase can be all pause, so nothing is left to decode.
+    const held = pause ? this.phrase.length - this.pauseFrames : this.phrase.length;
+    const samples =
+      held > 0
+        ? concat(this.phrase.slice(0, held + (pause ? this.prerollFrames : 0)))
+        : new Float32Array(0);
+    this.reset();
+    if (!real || (!pause && samples.length === 0)) {
+      return [];
+    }
+    return [{ kind: "phrase", samples, pause }];
+  }
+
+  private reset(): void {
     this.phrase = [];
     this.inSpeech = false;
     this.speechFrames = 0;
     this.silentFrames = 0;
-    return real ? [{ kind: "phrase", samples, pause }] : [];
   }
 }

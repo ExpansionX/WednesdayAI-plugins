@@ -2,7 +2,14 @@ import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ensureEnvToken, ensureToken, serviceSpec, TOKEN_ENV } from "./cli.ts";
+import {
+  alreadyStopped,
+  ensureEnvToken,
+  ensureToken,
+  readEnvToken,
+  serviceSpec,
+  TOKEN_ENV,
+} from "./cli.ts";
 
 describe("ensureToken", () => {
   it("creates a private random token once and then reuses it", async () => {
@@ -11,6 +18,24 @@ describe("ensureToken", () => {
     expect(first).toMatch(/^[0-9a-f]{64}$/);
     expect(await ensureToken(stateDir)).toBe(first);
     expect((await stat(join(stateDir, "stt", "token"))).mode & 0o777).toBe(0o600);
+  });
+
+  it("adopts the .env token when the token file is missing, so the two match", async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), "stt-state-"));
+    await writeFile(join(stateDir, ".env"), `A=1\n${TOKEN_ENV}="fake-env-token"\n`);
+    const envToken = await readEnvToken(stateDir);
+    expect(envToken).toBe("fake-env-token");
+    expect(await ensureToken(stateDir, envToken)).toBe("fake-env-token");
+    expect(await ensureToken(stateDir, "other")).toBe("fake-env-token");
+  });
+});
+
+describe("readEnvToken", () => {
+  it("is undefined when .env is missing or lacks the variable", async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), "stt-state-"));
+    expect(await readEnvToken(stateDir)).toBeUndefined();
+    await writeFile(join(stateDir, ".env"), "OTHER=1\n");
+    expect(await readEnvToken(stateDir)).toBeUndefined();
   });
 });
 
@@ -21,6 +46,21 @@ describe("ensureEnvToken", () => {
     expect(await ensureEnvToken(stateDir, "abc")).toBe(true);
     expect(await ensureEnvToken(stateDir, "def")).toBe(false);
     expect(await readFile(join(stateDir, ".env"), "utf8")).toBe(`OTHER=1\n${TOKEN_ENV}=abc\n`);
+  });
+
+  it("makes an existing world-readable .env private once it holds the token", async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), "stt-state-"));
+    await writeFile(join(stateDir, ".env"), "OTHER=1\n", { mode: 0o644 });
+    await ensureEnvToken(stateDir, "abc");
+    expect((await stat(join(stateDir, ".env"))).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("alreadyStopped", () => {
+  it("accepts only 'not installed / not loaded' stop failures", () => {
+    expect(alreadyStopped({ stderr: "Unit wednesdayai-stt.service does not exist." })).toBe(true);
+    expect(alreadyStopped({ stderr: "Failed to connect to bus: No medium found" })).toBe(false);
+    expect(alreadyStopped(new Error("spawn systemctl ENOENT"))).toBe(false);
   });
 });
 

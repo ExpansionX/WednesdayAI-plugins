@@ -147,11 +147,14 @@ export class RealtimeStream {
         this.send({ type: "speech_start" });
         continue;
       }
-      const text = await this.engine.transcribe({
-        samples: event.samples,
-        ...(this.params.language ? { language: this.params.language } : {}),
-        vocabulary: this.params.vocabulary,
-      });
+      const text =
+        event.samples.length === 0
+          ? ""
+          : await this.engine.transcribe({
+              samples: event.samples,
+              ...(this.params.language ? { language: this.params.language } : {}),
+              vocabulary: this.params.vocabulary,
+            });
       if (text) {
         this.turn.push(text);
         this.send({ type: "partial", text: this.text() });

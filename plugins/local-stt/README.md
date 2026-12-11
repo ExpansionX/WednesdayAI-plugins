@@ -51,7 +51,7 @@ Dictate shows text phrase by phrase and gives the whole take when you stop.
 
 | Flag           | Default                |                                              |
 | -------------- | ---------------------- | -------------------------------------------- |
-| `--host`       | `127.0.0.1`            | Use the LAN address to serve other machines. |
+| `--host`       | `127.0.0.1`            | Keep loopback; see below for other machines. |
 | `--port`       | `8178`                 |                                              |
 | `--model`      | `parakeet-tdt-0.6b-v3` | `parakeet-tdt-0.6b-v2` is English only.      |
 | `--memory-max` | `3G`                   | systemd `MemoryMax` (Linux only).            |
@@ -59,6 +59,12 @@ Dictate shows text phrase by phrase and gives the whole take when you stop.
 When the service is not on `127.0.0.1:8178`, set `models.providers.local-stt.baseUrl` to
 `http://<host>:<port>/v1`. The token can also come from `models.providers.local-stt.apiKey`,
 which takes a SecretRef.
+
+The service speaks plain HTTP and WebSocket, so the token, your speech and the transcripts are
+readable by anyone on the network path. To use it from another machine, keep it on loopback and
+reach it through an SSH tunnel (`ssh -N -L 8178:127.0.0.1:8178 speech-box`, then the default
+`baseUrl`), or put a TLS reverse proxy in front and point `baseUrl` at `https://…/v1`; realtime
+then uses `wss://`. Do not bind it to a LAN address over plain HTTP.
 
 `wednesdayai stt uninstall` stops and removes the unit; the model and token stay.
 

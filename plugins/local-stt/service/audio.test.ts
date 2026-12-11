@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { decodeAudio, decodeWav, resample, UnsupportedAudioError } from "./audio.ts";
+import {
+  decodeAudio,
+  decodeWav,
+  MAX_AUDIO_SECONDS,
+  resample,
+  UnsupportedAudioError,
+} from "./audio.ts";
 import { pcm16Wav } from "./test-wav.ts";
 
 describe("decodeWav", () => {
@@ -17,6 +23,25 @@ describe("decodeWav", () => {
 
   it("returns null for anything that is not RIFF/WAVE", () => {
     expect(decodeWav(new TextEncoder().encode("OggS not a wav file"))).toBeNull();
+  });
+
+  it("rejects a sample rate that would blow up on resampling", () => {
+    expect(() =>
+      decodeWav(
+        pcm16Wav(
+          Array.from({ length: 32 }, () => 0),
+          1,
+        ),
+      ),
+    ).toThrow(UnsupportedAudioError);
+  });
+
+  it("rejects audio longer than the limit before allocating it", () => {
+    const wav = pcm16Wav([0, 0], 8000);
+    const long = new Uint8Array(44 + 8000 * 2 * (MAX_AUDIO_SECONDS + 1));
+    long.set(wav.subarray(0, 44));
+    new DataView(long.buffer).setUint32(40, long.length - 44, true);
+    expect(() => decodeWav(long)).toThrow(UnsupportedAudioError);
   });
 
   it("rejects 8-bit WAV rather than decoding noise", () => {

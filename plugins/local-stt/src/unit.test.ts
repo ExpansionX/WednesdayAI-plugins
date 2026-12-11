@@ -22,6 +22,11 @@ describe("systemdUnit", () => {
     expect(unit.content).toContain("Environment=NODE_ENV=production");
     expect(unit.content).toContain("WantedBy=default.target");
   });
+
+  it("escapes % so systemd does not expand specifiers in paths", () => {
+    const unit = systemdUnit({ ...spec, command: ["/usr/bin/node", "/tmp/state%u/main.ts"] }, "/h");
+    expect(unit.content).toContain("ExecStart=/usr/bin/node /tmp/state%%u/main.ts");
+  });
 });
 
 describe("launchdPlist", () => {

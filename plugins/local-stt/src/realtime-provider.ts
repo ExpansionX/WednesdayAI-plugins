@@ -2,7 +2,7 @@ import { WebSocket } from "ws";
 import { DEFAULT_PORT, TOKEN_ENV } from "./cli.ts";
 
 // WednesdayAI-core's streaming speech-to-text seam (src/talk/realtime-transcription-provider-types.ts,
-// ADR 0087/0088), spelled out because the npm `openclaw` dev types predate it.
+// ADR 0087/0088), spelled out because the published SDK's index does not export it yet.
 type Result = { text: string };
 export type SessionRequest = {
   providerConfig: Record<string, unknown>;

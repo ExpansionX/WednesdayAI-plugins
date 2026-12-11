@@ -1,4 +1,4 @@
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Engine, TranscribeRequest } from "./engine.ts";
 import { createSttServer, type ServiceState } from "./server.ts";
@@ -136,5 +136,39 @@ describe("wednesdayai-stt server", () => {
       body: form,
     });
     expect(res.status).toBe(400);
+  });
+
+  it("answers 413 to a chunked upload past the limit without buffering it all", async () => {
+    const url = await start({ status: "ready", engine: fakeEngine([]), vad: noVad });
+    const big = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent++ < 40) controller.enqueue(big);
+        else controller.close();
+      },
+    });
+    const res = await fetch(`${url}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: { ...auth, "content-type": "multipart/form-data; boundary=x" },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    expect(res.status).toBe(413);
+  });
+
+  it("refuses a malformed upgrade target instead of crashing", async () => {
+    const url = await start({ status: "ready", engine: fakeEngine([]), vad: noVad });
+    const { port } = new URL(url);
+    const reply = await new Promise<string>((resolve) => {
+      const socket = connect(Number(port), "127.0.0.1", () =>
+        socket.write(
+          "GET //[ HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        ),
+      );
+      socket.on("data", (d) => resolve(String(d)));
+    });
+    expect(reply).toMatch(/^HTTP\/1.1 400/);
+    expect((await fetch(`${url}/healthz`)).status).toBe(200);
   });
 });

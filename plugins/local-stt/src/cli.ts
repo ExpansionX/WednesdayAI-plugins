@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
+import type { OpenClawPluginApi } from "wednesdayai/plugin-sdk";
 import { sttPaths } from "../service/paths.ts";
 import {
   launchdLabel,
@@ -47,15 +47,25 @@ export function serviceSpec(opts: InstallOptions, stateDir: string): ServiceSpec
   };
 }
 
-/** The service and the gateway share one secret: the token file, mirrored into the gateway's .env. */
-export async function ensureToken(stateDir: string): Promise<string> {
+/** The token already in $STATE_DIR/.env, if any. */
+export async function readEnvToken(stateDir: string): Promise<string | undefined> {
+  const current = await readFile(join(stateDir, ".env"), "utf8").catch(() => "");
+  const line = current.match(new RegExp(`^\\s*${TOKEN_ENV}=(.*)$`, "m"))?.[1]?.trim();
+  return line?.replace(/^(["'])(.*)\1$/, "$2") || undefined;
+}
+
+/**
+ * The service and the gateway share one secret: the token file, mirrored into the gateway's .env.
+ * A missing token file takes `preferred` (the .env value), so the two never drift apart.
+ */
+export async function ensureToken(stateDir: string, preferred?: string): Promise<string> {
   const { dir, tokenFile } = sttPaths(stateDir);
   const existing = await readFile(tokenFile, "utf8").catch(() => "");
   if (existing.trim()) {
     return existing.trim();
   }
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const token = randomBytes(32).toString("hex");
+  const token = preferred ?? randomBytes(32).toString("hex");
   await writeFile(tokenFile, `${token}\n`, { mode: 0o600 });
   return token;
 }
@@ -69,6 +79,8 @@ export async function ensureEnvToken(stateDir: string, token: string): Promise<b
   }
   const prefix = current && !current.endsWith("\n") ? "\n" : "";
   await writeFile(envFile, `${current}${prefix}${TOKEN_ENV}=${token}\n`, { mode: 0o600 });
+  // The mode above applies only to a new file; .env now holds a secret either way.
+  await chmod(envFile, 0o600);
   return true;
 }
 
@@ -88,15 +100,29 @@ async function activate(unit: UnitFile): Promise<void> {
   await run("systemctl", ["--user", "restart", `${SERVICE_ID}.service`]);
 }
 
+/** True when the stop failed only because the service was not installed or not loaded. */
+export function alreadyStopped(err: unknown): boolean {
+  const { stderr = "", code } = err as { stderr?: string; code?: unknown };
+  return (
+    /does not exist|not loaded|No such file|No such process|Could not find/i.test(stderr) ||
+    // launchctl bootout: 3 = no such process, 113 = service not found.
+    (process.platform === "darwin" && (code === 3 || code === 113))
+  );
+}
+
 async function deactivate(): Promise<void> {
-  if (process.platform === "darwin") {
-    const domain = `gui/${process.getuid?.() ?? 501}`;
-    await run("launchctl", ["bootout", `${domain}/${launchdLabel({ id: SERVICE_ID })}`]).catch(
-      () => {},
-    );
-    return;
-  }
-  await run("systemctl", ["--user", "disable", "--now", `${SERVICE_ID}.service`]).catch(() => {});
+  const stop =
+    process.platform === "darwin"
+      ? run("launchctl", [
+          "bootout",
+          `gui/${process.getuid?.() ?? 501}/${launchdLabel({ id: SERVICE_ID })}`,
+        ])
+      : run("systemctl", ["--user", "disable", "--now", `${SERVICE_ID}.service`]);
+  await stop.catch((err: unknown) => {
+    if (!alreadyStopped(err)) {
+      throw err;
+    }
+  });
 }
 
 export function registerSttCli(program: Command, print: (line: string) => void): void {
@@ -114,7 +140,14 @@ export function registerSttCli(program: Command, print: (line: string) => void):
     .action(async (raw: { host: string; port: string; model: string; memoryMax: string }) => {
       const opts = { ...raw, port: Number(raw.port) };
       const { stateDir } = sttPaths();
-      const token = await ensureToken(stateDir);
+      const envToken = await readEnvToken(stateDir);
+      const token = await ensureToken(stateDir, envToken);
+      if (envToken && envToken !== token) {
+        throw new Error(
+          `${TOKEN_ENV} in ${join(stateDir, ".env")} differs from ${sttPaths(stateDir).tokenFile}; ` +
+            "make them the same (or delete one) and run install again",
+        );
+      }
       const spec = serviceSpec(opts, stateDir);
       const unit = unitFor(spec);
       await mkdir(dirname(unit.path), { recursive: true });
@@ -144,7 +177,13 @@ export function registerSttCli(program: Command, print: (line: string) => void):
     .action(async () => {
       const { stateDir } = sttPaths();
       const unit = unitFor(serviceSpec({ host: "", port: 0, model: "", memoryMax: "" }, stateDir));
-      await deactivate();
+      try {
+        await deactivate();
+      } catch (err) {
+        print(`Could not stop ${SERVICE_ID}; left ${unit.path} in place: ${String(err)}`);
+        process.exitCode = 1;
+        return;
+      }
       await rm(unit.path, { force: true });
       if (process.platform !== "darwin") {
         await run("systemctl", ["--user", "daemon-reload"]).catch(() => {});
