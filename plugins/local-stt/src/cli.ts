@@ -78,9 +78,13 @@ export async function ensureEnvToken(stateDir: string, token: string): Promise<b
     return false;
   }
   const prefix = current && !current.endsWith("\n") ? "\n" : "";
+  // writeFile's mode applies only to a new file: make an existing one private before the secret lands.
+  await chmod(envFile, 0o600).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== "ENOENT") {
+      throw err;
+    }
+  });
   await writeFile(envFile, `${current}${prefix}${TOKEN_ENV}=${token}\n`, { mode: 0o600 });
-  // The mode above applies only to a new file; .env now holds a secret either way.
-  await chmod(envFile, 0o600);
   return true;
 }
 
