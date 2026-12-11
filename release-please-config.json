@@ -6,6 +6,7 @@
   "changelog-type": "github",
   "packages": {
     "plugins/example": { "component": "example" },
-    "plugins/brave-search": { "component": "brave-search" }
+    "plugins/brave-search": { "component": "brave-search" },
+    "plugins/local-stt": { "component": "local-stt" }
   }
 }

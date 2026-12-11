@@ -1,0 +1,45 @@
+{
+  "name": "@wednesdayai/local-stt",
+  "version": "0.0.0",
+  "private": false,
+  "description": "Local speech-to-text for WednesdayAI: Parakeet v3 in its own service, off the gateway process",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ExpansionX/WednesdayAI-plugins.git",
+    "directory": "plugins/local-stt"
+  },
+  "files": [
+    "index.ts",
+    "openclaw.plugin.json",
+    "README.md",
+    "src",
+    "service",
+    "!**/*.test.ts"
+  ],
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "transcribe-cpp": "0.4.1",
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.0.0",
+    "wednesdayai": "^0.6.1"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}

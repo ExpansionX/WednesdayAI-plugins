@@ -1,0 +1,10 @@
+{
+  "id": "local-stt",
+  "name": "Local speech-to-text",
+  "description": "Transcribes speech on your own hardware with NVIDIA Parakeet v3, in a separate wednesdayai-stt service.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}
