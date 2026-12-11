@@ -32,7 +32,12 @@ for (const mode of ["vad", "manual"] as const) {
     session.sendAudio(pcm.subarray(i, i + 3200));
     await new Promise((r) => setTimeout(r, 100));
   }
-  await new Promise((r) => setTimeout(r, 1500));
+  // A live mic keeps sending audio after speech; silence (not a gap) is what ends a Voice turn.
+  // Closing Voice mid-utterance drops that utterance, like the ElevenLabs provider.
+  for (let i = 0; i < 15; i++) {
+    session.sendAudio(Buffer.alloc(3200));
+    await new Promise((r) => setTimeout(r, 100));
+  }
   session.close();
   await closed;
 }
