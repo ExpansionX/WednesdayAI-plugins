@@ -60,6 +60,9 @@ describe("alreadyStopped", () => {
   it("accepts only 'not installed / not loaded' stop failures", () => {
     expect(alreadyStopped({ stderr: "Unit wednesdayai-stt.service does not exist." })).toBe(true);
     expect(alreadyStopped({ stderr: "Failed to connect to bus: No medium found" })).toBe(false);
+    expect(alreadyStopped({ stderr: "Failed to connect to bus: No such file or directory" })).toBe(
+      false,
+    );
     expect(alreadyStopped(new Error("spawn systemctl ENOENT"))).toBe(false);
   });
 });

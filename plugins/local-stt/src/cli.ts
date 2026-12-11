@@ -108,7 +108,9 @@ async function activate(unit: UnitFile): Promise<void> {
 export function alreadyStopped(err: unknown): boolean {
   const { stderr = "", code } = err as { stderr?: string; code?: unknown };
   return (
-    /does not exist|not loaded|No such file|No such process|Could not find/i.test(stderr) ||
+    (/Unit \S+ (does not exist|not loaded)/i.test(stderr) &&
+      !/Failed to connect to bus/i.test(stderr)) ||
+    /Could not find service|No such process/i.test(stderr) ||
     // launchctl bootout: 3 = no such process, 113 = service not found.
     (process.platform === "darwin" && (code === 3 || code === 113))
   );
