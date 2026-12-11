@@ -44,13 +44,14 @@ afterEach(() => {
   phraseCount = 0;
 });
 
-async function service() {
+async function service(onUpgrade?: (url: URL) => void) {
   const server = createSttServer({
     token: "tok",
     modelId: "parakeet-tdt-0.6b-v3",
     state: () => ({ status: "ready", engine, vad: fakeVad }),
     log: () => {},
   });
+  server.on("upgrade", (req) => onUpgrade?.(new URL(req.url!, "http://localhost")));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   close = () => server.close();
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
@@ -86,6 +87,45 @@ async function until(check: () => boolean) {
 }
 
 describe("local-stt realtime provider against the real service", () => {
+  it.each([
+    {
+      name: "passes the requested vocabulary",
+      vocabulary: ["Kubernetes", "WebSocket"] as readonly string[],
+      expected: ["Kubernetes", "WebSocket"],
+    },
+    {
+      name: "sends distinct trimmed non-empty terms",
+      vocabulary: [" Kubernetes ", "", "  ", "WebSocket", "Kubernetes", " WebSocket\t"],
+      expected: ["Kubernetes", "WebSocket"],
+    },
+    {
+      name: "caps vocabulary at 200 distinct non-empty terms",
+      vocabulary: ["", " term-0 ", "term-0", ...Array.from({ length: 202 }, (_, i) => `term-${i}`)],
+      expected: Array.from({ length: 200 }, (_, i) => `term-${i}`),
+    },
+    { name: "omits vocabulary when absent", vocabulary: undefined, expected: [] },
+    { name: "omits vocabulary when empty", vocabulary: [], expected: [] },
+    {
+      name: "omits vocabulary when all terms are blank",
+      vocabulary: ["", " ", "\t"],
+      expected: [],
+    },
+  ])("$name on the connected WebSocket URL", async ({ vocabulary, expected }) => {
+    let connectedUrl: URL | undefined;
+    const baseUrl = await service((url) => (connectedUrl = url));
+    const rec = recorder();
+    const session = createLocalRealtimeProvider({}).createSession({
+      providerConfig: { baseUrl, apiKey: "tok" },
+      ...(vocabulary === undefined ? {} : { vocabulary }),
+      ...rec.callbacks,
+    });
+    await session.connect();
+    session.close();
+    await rec.done;
+    expect(connectedUrl?.searchParams.getAll("vocabulary")).toEqual(expected);
+    expect(connectedUrl?.searchParams.has("vocabulary")).toBe(expected.length > 0);
+  });
+
   it("Voice (vad): ends a turn at each pause, with speech start first", async () => {
     const baseUrl = await service();
     const rec = recorder();

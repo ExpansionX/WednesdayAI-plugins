@@ -7,6 +7,7 @@ type Result = { text: string };
 export type SessionRequest = {
   providerConfig: Record<string, unknown>;
   locale?: string;
+  vocabulary?: readonly string[];
   onPartial: (result: Result) => void;
   onTranscript: (result: Result) => void;
   onSpeechStart: () => void;
@@ -36,7 +37,9 @@ function isSecretRef(value: unknown): boolean {
 }
 
 /** talk.providers.local-stt.baseUrl is the same `http://host:port/v1` as the batch provider's. */
-export function realtimeUrl(req: Pick<SessionRequest, "providerConfig" | "locale">): string {
+export function realtimeUrl(
+  req: Pick<SessionRequest, "providerConfig" | "locale" | "vocabulary">,
+): string {
   const base = req.providerConfig.baseUrl;
   const url = new URL(
     typeof base === "string" && base.trim()
@@ -51,6 +54,17 @@ export function realtimeUrl(req: Pick<SessionRequest, "providerConfig" | "locale
   const language = req.locale?.split("-")[0]?.toLowerCase();
   if (language) {
     url.searchParams.set("language", language);
+  }
+  const vocabulary = new Set<string>();
+  for (const term of req.vocabulary ?? []) {
+    const trimmed = term.trim();
+    if (trimmed && !vocabulary.has(trimmed)) {
+      vocabulary.add(trimmed);
+      url.searchParams.append("vocabulary", trimmed);
+      if (vocabulary.size === 200) {
+        break;
+      }
+    }
   }
   return url.toString();
 }
