@@ -56,8 +56,9 @@ Dictate shows text phrase by phrase and gives the whole take when you stop.
 | `--model`      | `parakeet-tdt-0.6b-v3` | `parakeet-tdt-0.6b-v2` is English only.      |
 | `--memory-max` | `3G`                   | systemd `MemoryMax` (Linux only).            |
 
-When the service is not on `127.0.0.1:8178`, set `models.providers.local-stt.baseUrl` to
-`http://<host>:<port>/v1`. The token can also come from `models.providers.local-stt.apiKey`,
+When the service is not at the default address, set `models.providers.local-stt.baseUrl`:
+`http://127.0.0.1:<port>/v1` for another port or an SSH tunnel, or `https://<proxy-host>/v1`
+behind a TLS proxy. The token can also come from `models.providers.local-stt.apiKey`,
 which takes a SecretRef.
 
 The service speaks plain HTTP and WebSocket, so the token, your speech and the transcripts are
