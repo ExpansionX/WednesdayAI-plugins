@@ -48,7 +48,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
       - id: matrix
         env:
           PATHS_RELEASED: ${{ needs.release-please.outputs.paths_released }}
@@ -91,7 +91,7 @@ jobs:
           ref: ${{ matrix.ref }}
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           registry-url: https://registry.npmjs.org
       # npm trusted publishing (OIDC) needs npm >= 11.5.1; no NPM_TOKEN is used.
       - run: npm install -g npm@11 pnpm@10.23.0
@@ -122,7 +122,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
       - name: Write back pinned catalog entries
         env:
           PUBLISH_MATRIX: ${{ needs.matrix.outputs.publish_matrix }}

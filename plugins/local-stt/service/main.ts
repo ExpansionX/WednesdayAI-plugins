@@ -1,6 +1,6 @@
 // wednesdayai-stt: the local speech-to-text service. Runs as its own OS service unit
 // (systemd user unit or launchd agent), never inside the gateway process.
-// Started as `node service/main.ts` (Node 24 strips the types).
+// Started as `node service/main.ts` (Node 26 strips the types).
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { loadEngine, loadVad } from "./engine.ts";

@@ -18,7 +18,7 @@ Compositional skill routing for WednesdayAI agents (v0.1.0). Decomposes multi-st
 retrieves relevant skills via vector search, and injects only the matched skills into the
 conversation context — reducing token usage by >99% while improving routing accuracy.
 
-Based on the SkillWeaver paper (Gao 2026, arXiv:2606.18051). Requires Node >= 24.
+Based on the SkillWeaver paper (Gao 2026, arXiv:2606.18051). Requires Node >= 26.
 
 ## For Users
 
