@@ -10,7 +10,7 @@
 
 | Layer | Tool |
 |-------|------|
-| Runtime | Node.js >= 24 (ESM) |
+| Runtime | Node.js >= 26 (ESM) |
 | Language | TypeScript, strict, ESM |
 | Package manager | pnpm 10.23+ |
 | Linter | Oxlint |
