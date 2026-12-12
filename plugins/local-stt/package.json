@@ -1,6 +1,6 @@
 {
   "name": "@wednesdayai/local-stt",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": false,
   "description": "Local speech-to-text for WednesdayAI: Parakeet v3 in its own service, off the gateway process",
   "repository": {
