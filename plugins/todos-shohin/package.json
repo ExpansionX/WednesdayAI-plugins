@@ -1,0 +1,42 @@
+{
+  "name": "@wednesdayai/todos-shohin",
+  "version": "0.0.0",
+  "private": false,
+  "description": "WednesdayAI Tasks stored in a Shohin organization (todos provider)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ExpansionX/WednesdayAI-plugins.git",
+    "directory": "plugins/todos-shohin"
+  },
+  "files": [
+    "index.ts",
+    "openclaw.plugin.json",
+    "README.md",
+    "src",
+    "!**/*.test.ts"
+  ],
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.0.0",
+    "wednesdayai": "^0.6.4"
+  },
+  "peerDependencies": {
+    "wednesdayai": ">=0.6.4"
+  },
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
