@@ -5,7 +5,7 @@ organization through Shohin's MCP endpoint. Every Tasks surface (the agent `todo
 Tasks panel, Needs you, the glance widget) reads and writes Shohin; the board, epics and time
 tracking stay in Shohin itself.
 
-Needs WednesdayAI 0.6.4 or later (the first release with the todos SDK) and Shohin with PRs
+Needs WednesdayAI 0.6.6 or later (the first published release with the todos SDK) and Shohin with PRs
 #168 and #169.
 
 ## Install

@@ -26,10 +26,10 @@
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0",
     "vitest": "^4.0.0",
-    "wednesdayai": "^0.6.4"
+    "wednesdayai": "^0.6.6"
   },
   "peerDependencies": {
-    "wednesdayai": ">=0.6.4"
+    "wednesdayai": ">=0.6.6"
   },
   "engines": {
     "node": ">=26.0.0"
