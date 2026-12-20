@@ -285,6 +285,9 @@ describe("todos-shohin provider", () => {
     await expect(
       provider.addNote("t1", { author: { kind: "person", id: "mallory" }, text: "hi" }),
     ).rejects.toMatchObject({ code: "invalid-input" });
+    await expect(
+      provider.addNote("t1", { author: { kind: "person", id: "" }, text: "hi" }),
+    ).rejects.toMatchObject({ code: "invalid-input" });
     expect(tools.some(([tool]) => tool === "add_task_note")).toBe(false);
   });
 

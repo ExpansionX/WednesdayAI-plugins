@@ -446,9 +446,11 @@ export function createShohinTodoProvider(params: {
     },
 
     async addNote(todoId, note: { author: TodoAuthor; text: string }) {
-      const person = note.author.kind === "person" ? note.author.id : undefined;
       // A person's note is written with their own token, so Shohin records them as its author.
-      const token = person ? readToken(principalOf(person), env) : serviceToken();
+      const token =
+        note.author.kind === "person"
+          ? readToken(principalOf(note.author.id), env)
+          : serviceToken();
       const agentId = note.author.kind === "agent" ? note.author.id : undefined;
       const result = await call(token, "add_task_note", {
         taskId: todoId,
