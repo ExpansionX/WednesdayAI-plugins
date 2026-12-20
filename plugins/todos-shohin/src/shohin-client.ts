@@ -1,3 +1,4 @@
+import { checkBaseUrl } from "./config.ts";
 // One Shohin MCP tool call per HTTP request. Shohin's endpoint is stateless Streamable HTTP
 // (no session, no initialize), so a bare `tools/call` works; the answer comes back as JSON or
 // as one SSE `message` event.
@@ -96,6 +97,7 @@ export function createShohinCall(params: {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 }): ShohinCall {
+  checkBaseUrl(params.baseUrl);
   const endpoint = `${params.baseUrl.replace(/\/+$/, "")}/api/mcp`;
   const fetchImpl = params.fetchImpl ?? fetch;
   const timeoutMs = params.timeoutMs ?? 15_000;

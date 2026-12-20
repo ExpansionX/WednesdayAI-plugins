@@ -117,6 +117,10 @@ describe("Shohin MCP answers", () => {
     ).toMatchObject({ ok: false, code: "INVALID_ARGUMENTS" });
   });
 
+  it("refuses a remote plain-http address before any token is sent", () => {
+    expect(() => createShohinCall({ baseUrl: "http://shohin.app" })).toThrow(/https/);
+  });
+
   it("fails loudly on HTTP errors without echoing the body", async () => {
     const call = createShohinCall({
       baseUrl: "https://shohin.test",

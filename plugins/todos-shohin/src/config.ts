@@ -1,5 +1,6 @@
 // Plugin config for todos-shohin. Tokens are never in config: each principal names the env var
-// that holds its `shn_` user token, read on every call so a rotated token needs no restart.
+// that holds its `shn_` user token, read on every call
+// (the gateway loads .env at start, so a token changed there takes effect after a restart).
 
 export type ShohinPrincipalConfig = { email: string; tokenEnv: string };
 
@@ -25,7 +26,7 @@ function principal(value: unknown, where: string): ShohinPrincipalConfig {
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 // Tokens travel in the Authorization header, so plain http is allowed only to this machine.
-function checkBaseUrl(baseUrl: string): void {
+export function checkBaseUrl(baseUrl: string): void {
   let url: URL;
   try {
     url = new URL(baseUrl);
