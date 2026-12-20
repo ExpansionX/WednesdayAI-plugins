@@ -36,7 +36,7 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 
 | Key                | Meaning                                                                                                                                            |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `baseUrl`          | Shohin's address.                                                                                                                                  |
+| `baseUrl`          | Shohin's address. Must be https; plain http is accepted only for localhost.                                                                     |
 | `service`          | A Shohin member kept for WednesdayAI. Reads go through it, and tasks that belong to no person (an agent's own work) are created as it.             |
 | `people.<person>`  | Each person key from your identity links, with their Shohin email and the env var holding their Shohin API token.                                  |
 | `defaultProjectId` | Optional. The Shohin project for tasks created without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member. |

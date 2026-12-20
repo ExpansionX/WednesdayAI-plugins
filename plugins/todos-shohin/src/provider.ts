@@ -33,6 +33,15 @@ import {
 const DEFAULT_PROJECT_NAME = "WednesdayAI tasks";
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
+// Order along Shohin's forward path; cancelled is reachable from any open status.
+const FORWARD_RANK: Record<ShohinStatus, number> = {
+  backlog: 0,
+  todo: 1,
+  "in-progress": 2,
+  "in-review": 3,
+  done: 4,
+  cancelled: 4,
+};
 
 type ShohinPerson = { id: string; email: string } | null;
 type ShohinTask = {
@@ -272,9 +281,13 @@ export function createShohinTodoProvider(params: {
   }
 
   // A create that failed mid-walk leaves its task short of the target; the retry finishes it.
+  // It only moves forward: a task someone has since moved back or past the target is left as is.
   async function finishCreate(task: ShohinTask, target: ShohinStatus): Promise<ShohinTask> {
     const status = task.status as ShohinStatus;
     if (status === target || isShohinTerminal(status)) {
+      return task;
+    }
+    if (target !== "cancelled" && FORWARD_RANK[status] >= FORWARD_RANK[target]) {
       return task;
     }
     await walkStatus(task.id, status, target);
@@ -434,8 +447,8 @@ export function createShohinTodoProvider(params: {
 
     async addNote(todoId, note: { author: TodoAuthor; text: string }) {
       const person = note.author.kind === "person" ? note.author.id : undefined;
-      const token =
-        person && config.people[person] ? readToken(principalOf(person), env) : serviceToken();
+      // A person's note is written with their own token, so Shohin records them as its author.
+      const token = person ? readToken(principalOf(person), env) : serviceToken();
       const agentId = note.author.kind === "agent" ? note.author.id : undefined;
       const result = await call(token, "add_task_note", {
         taskId: todoId,

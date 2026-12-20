@@ -27,6 +27,32 @@ describe("todos-shohin config", () => {
     ).toThrow(/ambiguous/);
   });
 
+  it("refuses two people with the same email", () => {
+    expect(() =>
+      parseTodosShohinConfig({
+        baseUrl: "https://shohin.test",
+        service: { email: "svc@example.test", tokenEnv: "A" },
+        people: {
+          david: { email: "d@example.test", tokenEnv: "B" },
+          dave: { email: "D@example.test", tokenEnv: "C" },
+        },
+      }),
+    ).toThrow(/share an email/);
+  });
+
+  it("allows plain http only to this machine", () => {
+    const service = { email: "svc@example.test", tokenEnv: "A" };
+    expect(() => parseTodosShohinConfig({ baseUrl: "http://shohin.app", service })).toThrow(
+      /https/,
+    );
+    expect(parseTodosShohinConfig({ baseUrl: "http://localhost:3999", service }).baseUrl).toBe(
+      "http://localhost:3999",
+    );
+    expect(parseTodosShohinConfig({ baseUrl: "http://127.0.0.1:3999", service }).baseUrl).toBe(
+      "http://127.0.0.1:3999",
+    );
+  });
+
   it("names the missing env var, never a token", () => {
     expect(() => readToken(config.service, {})).toThrow(/SHOHIN_SVC/);
   });
@@ -235,6 +261,31 @@ describe("todos-shohin provider", () => {
       "in-review",
       "done",
     ]);
+  });
+
+  it("leaves a replayed task alone when it has since moved past the target", async () => {
+    const { provider, tools } = fakeShohin({ status: "in-review" }, true);
+    const { todo, created } = await provider.create({
+      title: "x",
+      status: "in_progress",
+      priority: "medium",
+      ownerPerson: null,
+      tags: [],
+      links: [],
+      createdBy: { kind: "operator" },
+      idempotencyKey: "k1",
+    });
+    expect(created).toBe(false);
+    expect(todo.status).toBe("in_review");
+    expect(tools.some(([tool]) => tool === "transition_task")).toBe(false);
+  });
+
+  it("refuses a note by a person with no Shohin token instead of writing it as the service", async () => {
+    const { provider, tools } = fakeShohin({});
+    await expect(
+      provider.addNote("t1", { author: { kind: "person", id: "mallory" }, text: "hi" }),
+    ).rejects.toMatchObject({ code: "invalid-input" });
+    expect(tools.some(([tool]) => tool === "add_task_note")).toBe(false);
   });
 
   it("walks the status before editing fields, so a refused transition edits nothing", async () => {

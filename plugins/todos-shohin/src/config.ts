@@ -22,10 +22,30 @@ function principal(value: unknown, where: string): ShohinPrincipalConfig {
   return { email: value.email.trim().toLowerCase(), tokenEnv: value.tokenEnv };
 }
 
-export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
-  if (!isRecord(raw) || typeof raw.baseUrl !== "string" || !/^https?:\/\//.test(raw.baseUrl)) {
-    throw new Error("todos-shohin: config.baseUrl (http/https URL) is required");
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+// Tokens travel in the Authorization header, so plain http is allowed only to this machine.
+function checkBaseUrl(baseUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new Error("todos-shohin: config.baseUrl is not a valid URL");
   }
+  if (url.protocol === "https:") {
+    return;
+  }
+  if (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)) {
+    return;
+  }
+  throw new Error("todos-shohin: config.baseUrl must use https (http only for localhost)");
+}
+
+export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
+  if (!isRecord(raw) || typeof raw.baseUrl !== "string") {
+    throw new Error("todos-shohin: config.baseUrl (https URL) is required");
+  }
+  checkBaseUrl(raw.baseUrl);
   const service = principal(raw.service, "config.service");
   const people: Record<string, ShohinPrincipalConfig> = {};
   if (raw.people !== undefined) {
@@ -37,6 +57,14 @@ export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
       if (people[person].email === service.email) {
         throw new Error(
           `todos-shohin: config.people.${person} uses the service member's email; ownership would be ambiguous`,
+        );
+      }
+      const other = Object.keys(people).find(
+        (key) => key !== person && people[key].email === people[person].email,
+      );
+      if (other) {
+        throw new Error(
+          `todos-shohin: config.people.${person} and config.people.${other} share an email; ownership would be ambiguous`,
         );
       }
     }

@@ -37,7 +37,7 @@
   "uiHints": {
     "baseUrl": {
       "label": "Shohin URL",
-      "help": "Base URL of the Shohin app, e.g. https://shohin.app."
+      "help": "Base URL of the Shohin app, e.g. https://shohin.app. Must be https (http only for localhost)."
     },
     "service": {
       "label": "Service member",
