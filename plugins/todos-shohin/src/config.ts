@@ -54,6 +54,9 @@ export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
       throw new Error("todos-shohin: config.people must be an object keyed by person");
     }
     for (const [person, value] of Object.entries(raw.people)) {
+      if (!person.trim()) {
+        throw new Error("todos-shohin: config.people has an empty person key");
+      }
       people[person] = principal(value, `config.people.${person}`);
       if (people[person].email === service.email) {
         throw new Error(
@@ -63,7 +66,7 @@ export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
       const other = Object.keys(people).find(
         (key) => key !== person && people[key].email === people[person].email,
       );
-      if (other) {
+      if (other !== undefined) {
         throw new Error(
           `todos-shohin: config.people.${person} and config.people.${other} share an email; ownership would be ambiguous`,
         );

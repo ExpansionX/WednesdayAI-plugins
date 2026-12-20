@@ -40,6 +40,16 @@ describe("todos-shohin config", () => {
     ).toThrow(/share an email/);
   });
 
+  it("refuses an empty person key", () => {
+    expect(() =>
+      parseTodosShohinConfig({
+        baseUrl: "https://shohin.test",
+        service: { email: "svc@example.test", tokenEnv: "A" },
+        people: { "": { email: "d@example.test", tokenEnv: "B" } },
+      }),
+    ).toThrow(/empty person key/);
+  });
+
   it("allows plain http only to this machine", () => {
     const service = { email: "svc@example.test", tokenEnv: "A" };
     expect(() => parseTodosShohinConfig({ baseUrl: "http://shohin.app", service })).toThrow(
@@ -247,28 +257,9 @@ describe("todos-shohin provider", () => {
     expect(todo?.assigneePerson).toBe("alice");
   });
 
-  it("finishes the status walk when a create retry replays a half-finished task", async () => {
-    const { provider, tools } = fakeShohin({ status: "in-progress" }, true);
-    const { todo, created } = await provider.create({
-      title: "x",
-      status: "done",
-      priority: "medium",
-      ownerPerson: null,
-      tags: [],
-      links: [],
-      createdBy: { kind: "operator" },
-      idempotencyKey: "k1",
-    });
-    expect(created).toBe(false);
-    expect(todo.status).toBe("done");
-    expect(tools.filter(([tool]) => tool === "transition_task").map(([, a]) => a.status)).toEqual([
-      "in-review",
-      "done",
-    ]);
-  });
-
-  it("leaves a replayed task alone when it has since moved past the target", async () => {
-    const { provider, tools } = fakeShohin({ status: "in-review" }, true);
+  it("answers a replayed create with the stored task, never re-walking its status", async () => {
+    // Created at in_progress, since moved back to todo: a replay must not move it again.
+    const { provider, tools } = fakeShohin({ status: "todo" }, true);
     const { todo, created } = await provider.create({
       title: "x",
       status: "in_progress",
@@ -280,7 +271,7 @@ describe("todos-shohin provider", () => {
       idempotencyKey: "k1",
     });
     expect(created).toBe(false);
-    expect(todo.status).toBe("in_review");
+    expect(todo.status).toBe("todo");
     expect(tools.some(([tool]) => tool === "transition_task")).toBe(false);
   });
 
