@@ -44,8 +44,8 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 
 Tokens are Shohin `user` API tokens (`shn_…`, read-write), one per member, made under
 **Settings → Account → MCP API Tokens**. Put them in the gateway environment (for example
-`~/.openclaw/.env`). Config only names the variables, and each call reads them, so a rotated
-token needs no restart.
+`~/.openclaw/.env`). Config only names the variables. The gateway reads `.env` only at startup,
+so restart the gateway after rotating a token.
 
 ## How Shohin maps onto Tasks
 
