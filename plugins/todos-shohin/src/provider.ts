@@ -24,10 +24,11 @@ import {
   type ShohinStatus,
 } from "./status.ts";
 
-// ADR 2712 provider over Shohin's MCP tools. Ownership (owner decision 2026-12-19): a task's
-// ownerPerson is the configured person whose token created it; tasks the service member
-// created are unowned (ownerPerson null). Reads go through the service member, which sees
-// every organization project; nothing lives in personal projects. The default project is the
+// ADR 2712 provider over Shohin's MCP tools. Every write uses the token of whoever acts: the
+// person, the agent's own AI member, or the service member (an agent with no token, the
+// operator). A task's ownerPerson is the configured person it was requested by (Shohin
+// ADR-0021), whoever created it. Reads go through the service member, which sees every
+// organization project; nothing lives in personal projects. The default project is the
 // "no project" bucket: its tasks report no projectId and it is never listed.
 
 const DEFAULT_PROJECT_NAME = "WednesdayAI tasks";
@@ -48,6 +49,7 @@ type ShohinTask = {
   projectId: string;
   assignee: ShohinPerson;
   createdBy: ShohinPerson;
+  requestedBy?: ShohinPerson;
   assigneeAgentId: string | null;
   tags: string[];
   links: TodoLink[];
@@ -66,7 +68,12 @@ type ShohinProject = {
   name: string;
   kind: string;
   status: string;
-  createdById: string;
+  requestedById: string | null;
+};
+type MatchGroup = {
+  requestedById?: string | null;
+  assigneeId?: string;
+  assigneeAgentId?: string;
 };
 type AssigneeOption = { id: string | null; email: string | null };
 
@@ -78,6 +85,7 @@ const INVALID_INPUT_CODES = new Set([
   "INVALID_CURSOR",
   "INVALID_PARENT",
   "INVALID_RELATION",
+  "INVALID_REQUESTER",
   "UNRESOLVED_PREREQUISITES",
   "INCOMPLETE_SUBTASKS",
   "CROSS_SCOPE_DEPENDENCY",
@@ -104,11 +112,16 @@ export function createShohinTodoProvider(params: {
   config: TodosShohinConfig;
   call: ShohinCall;
   env?: NodeJS.ProcessEnv;
-}): TodoProvider {
+}): TodoProvider & {
+  forAuthor(author: TodoAuthor): Pick<TodoProvider, "update" | "createProject">;
+} {
   const { config, call } = params;
   const env = params.env ?? process.env;
   const personByEmail = new Map(
     Object.entries(config.people).map(([person, entry]) => [entry.email, person]),
+  );
+  const agentByEmail = new Map(
+    Object.entries(config.agents).map(([agent, entry]) => [entry.email, agent]),
   );
   let memberIdByEmail: Map<string, string> | undefined;
   let defaultProjectId: Promise<string> | undefined;
@@ -121,6 +134,15 @@ export function createShohinTodoProvider(params: {
     }
     return entry;
   };
+  const agentPrincipal = (author: TodoAuthor): ShohinPrincipalConfig | undefined =>
+    author.kind === "agent" && author.id ? config.agents[author.id] : undefined;
+  const tokenOf = (author: TodoAuthor): string =>
+    readToken(
+      author.kind === "person"
+        ? principalOf(author.id ?? "")
+        : (agentPrincipal(author) ?? config.service),
+      env,
+    );
 
   async function run(token: string, tool: string, args: Record<string, unknown>) {
     const result = await call(token, tool, args);
@@ -168,25 +190,25 @@ export function createShohinTodoProvider(params: {
     return map;
   }
 
-  async function serviceMemberId(): Promise<string | undefined> {
-    return (await membersByEmail()).get(config.service.email);
-  }
-
-  async function memberIdOf(person: string): Promise<string | undefined> {
-    const email = config.people[person]?.email;
-    if (!email) {
+  async function memberIdOf(
+    principal: ShohinPrincipalConfig | undefined,
+  ): Promise<string | undefined> {
+    if (!principal) {
       return undefined;
     }
     const members = await membersByEmail();
-    return members.get(email) ?? (await membersByEmail(true)).get(email);
+    return members.get(principal.email) ?? (await membersByEmail(true)).get(principal.email);
   }
 
-  async function requireMemberId(person: string): Promise<string> {
-    const id = await memberIdOf(person);
+  async function requireMemberId(
+    name: string,
+    principal: ShohinPrincipalConfig | undefined,
+  ): Promise<string> {
+    const id = await memberIdOf(principal);
     if (!id) {
       throw new TodoError(
         "unknown-assignee",
-        `todos-shohin: "${person}" is not a configured member of the Shohin organization`,
+        `todos-shohin: "${name}" is not a configured member of the Shohin organization`,
       );
     }
     return id;
@@ -194,12 +216,39 @@ export function createShohinTodoProvider(params: {
 
   const personOf = (who: ShohinPerson): string | undefined =>
     who ? personByEmail.get(who.email.toLowerCase()) : undefined;
+  const agentOf = (who: ShohinPerson): string | undefined =>
+    who ? agentByEmail.get(who.email.toLowerCase()) : undefined;
+
+  function authorOf(who: ShohinPerson): TodoAuthor | undefined {
+    const person = personOf(who);
+    const agent = agentOf(who);
+    return person
+      ? { kind: "person", id: person }
+      : agent
+        ? { kind: "agent", id: agent }
+        : undefined;
+  }
+
+  // A person's own creates are always theirs in Shohin; anyone else names who asked.
+  async function requesterArgs(
+    author: TodoAuthor,
+    ownerPerson: string | null,
+  ): Promise<Record<string, string>> {
+    return ownerPerson && author.kind !== "person"
+      ? { requestedById: await requireMemberId(ownerPerson, principalOf(ownerPerson)) }
+      : {};
+  }
 
   async function toTodo(task: ShohinTask): Promise<Todo> {
-    const owner = personOf(task.createdBy);
+    if (task.requestedBy === undefined) {
+      throw new Error(
+        "todos-shohin: Shohin does not report who a task was requested by; update Shohin",
+      );
+    }
+    const owner = personOf(task.requestedBy);
+    const assigneeAgent = agentOf(task.assignee) ?? task.assigneeAgentId;
     const assigneePerson = personOf(task.assignee);
     const defaultId = await defaultProject();
-    const createdBy: TodoAuthor = owner ? { kind: "person", id: owner } : { kind: "system" };
     return {
       id: task.id,
       title: task.title,
@@ -208,12 +257,12 @@ export function createShohinTodoProvider(params: {
       priority: task.priority,
       ownerPerson: owner ?? null,
       ...(assigneePerson ? { assigneePerson } : {}),
-      ...(task.assigneeAgentId ? { assigneeAgent: task.assigneeAgentId } : {}),
+      ...(assigneeAgent ? { assigneeAgent } : {}),
       ...(task.projectId !== defaultId ? { projectId: task.projectId } : {}),
       tags: task.tags,
       ...(task.dueDate ? { dueAt: task.dueDate } : {}),
       links: task.links ?? [],
-      createdBy,
+      createdBy: authorOf(task.createdBy) ?? { kind: "system" },
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       ...(task.completedAt ? { completedAt: task.completedAt } : {}),
@@ -240,17 +289,22 @@ export function createShohinTodoProvider(params: {
     return mapped;
   }
 
-  async function walkStatus(taskId: string, from: ShohinStatus, to: ShohinStatus): Promise<void> {
+  async function walkStatus(
+    token: string,
+    taskId: string,
+    from: ShohinStatus,
+    to: ShohinStatus,
+  ): Promise<void> {
     let current = from;
     if (current === to) {
       return;
     }
     if (isShohinTerminal(current)) {
-      await runService("reopen_task", { taskId });
+      await run(token, "reopen_task", { taskId });
       current = "todo";
     }
     for (const step of transitionPath(current, to)) {
-      await runService("transition_task", { taskId, status: step });
+      await run(token, "transition_task", { taskId, status: step });
     }
   }
 
@@ -259,44 +313,84 @@ export function createShohinTodoProvider(params: {
     current?: ShohinTask,
   ): Promise<Record<string, unknown>> {
     if (patch.assigneePerson) {
-      return { assigneeId: await requireMemberId(patch.assigneePerson) };
+      return {
+        assigneeId: await requireMemberId(
+          patch.assigneePerson,
+          config.people[patch.assigneePerson],
+        ),
+      };
     }
     if (patch.assigneeAgent) {
-      return { assigneeAgentId: patch.assigneeAgent };
+      const own = config.agents[patch.assigneeAgent];
+      return own
+        ? { assigneeId: await requireMemberId(patch.assigneeAgent, own) }
+        : { assigneeAgentId: patch.assigneeAgent };
     }
     // Shohin holds one assignment slot: clearing it for the kind that is not set would
     // unassign the other kind.
-    const clearsPerson = patch.assigneePerson === null && Boolean(current?.assignee);
-    const clearsAgent = patch.assigneeAgent === null && Boolean(current?.assigneeAgentId);
+    const heldByAgent = Boolean(current?.assigneeAgentId || agentOf(current?.assignee ?? null));
+    const clearsPerson =
+      patch.assigneePerson === null && Boolean(current?.assignee) && !heldByAgent;
+    const clearsAgent = patch.assigneeAgent === null && heldByAgent;
     return clearsPerson || clearsAgent ? { assigneeId: null } : {};
   }
 
-  async function anyOfGroups(
-    visibility: TodoListQuery["visibility"],
-  ): Promise<Array<Record<string, string>> | "all" | "none"> {
-    if ("all" in visibility) {
-      return "all";
+  // An agent with its own member may still hold tasks assigned by name before it had one.
+  async function agentAssignments(agentId: string): Promise<MatchGroup[]> {
+    const memberId = await memberIdOf(config.agents[agentId]);
+    return [{ assigneeAgentId: agentId }, ...(memberId ? [{ assigneeId: memberId }] : [])];
+  }
+
+  // Shohin's match groups, at most four of its limit of five. `undefined` means no restriction.
+  async function matchGroups(query: TodoListQuery): Promise<MatchGroup[] | undefined> {
+    const groups = await visibilityGroups(query.visibility);
+    if (!query.assigneeAgent) {
+      return groups;
     }
-    const groups: Array<Record<string, string>> = [];
+    const assignments = await agentAssignments(query.assigneeAgent);
+    // A task has one assignee, so a group that already names a different one matches nothing.
+    return groups === undefined
+      ? assignments
+      : groups.flatMap((group) => {
+          const held = assignments.find(
+            (assignment) =>
+              assignment.assigneeId === group.assigneeId &&
+              assignment.assigneeAgentId === group.assigneeAgentId,
+          );
+          if (held) {
+            return [group];
+          }
+          return group.assigneeId || group.assigneeAgentId
+            ? []
+            : assignments.map((assignment) => ({ ...group, ...assignment }));
+        });
+  }
+
+  async function visibilityGroups(
+    visibility: TodoListQuery["visibility"],
+  ): Promise<MatchGroup[] | undefined> {
+    if ("all" in visibility) {
+      return undefined;
+    }
+    const groups: MatchGroup[] = [];
     if (visibility.ownerPerson) {
-      const id = await memberIdOf(visibility.ownerPerson);
+      const id = await memberIdOf(config.people[visibility.ownerPerson]);
       if (id) {
-        groups.push({ createdById: id });
+        groups.push({ requestedById: id });
       }
     }
     if (visibility.assigneePerson) {
-      const id = await memberIdOf(visibility.assigneePerson);
+      const id = await memberIdOf(config.people[visibility.assigneePerson]);
       if (id) {
         groups.push({ assigneeId: id });
       }
     }
     if (visibility.unownedAssigneeAgent) {
-      const serviceId = await serviceMemberId();
-      if (serviceId) {
-        groups.push({ createdById: serviceId, assigneeAgentId: visibility.unownedAssigneeAgent });
+      for (const assignment of await agentAssignments(visibility.unownedAssigneeAgent)) {
+        groups.push({ requestedById: null, ...assignment });
       }
     }
-    return groups.length > 0 ? groups : "none";
+    return groups;
   }
 
   const capabilities: TodoProviderCapabilities = {
@@ -306,13 +400,61 @@ export function createShohinTodoProvider(params: {
     projects: true,
   };
 
+  const forAuthor = (author: TodoAuthor): Pick<TodoProvider, "update" | "createProject"> => ({
+    async update(id, patch: TodoPatch) {
+      const task = await getTask(id);
+      if (!task) {
+        return null;
+      }
+      const token = tokenOf(author);
+      const target = patch.status === undefined ? undefined : shohinStatusOf(patch.status);
+      // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
+      // runs before the field edits.
+      if (target !== undefined) {
+        await walkStatus(token, id, task.status as ShohinStatus, target);
+      }
+      const details: Record<string, unknown> = {
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.description !== undefined ? { description: patch.description || null } : {}),
+        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+        ...(patch.dueAt !== undefined ? { dueDate: patch.dueAt } : {}),
+        ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+        ...(patch.links !== undefined ? { links: patch.links } : {}),
+        ...(await assignmentArgs(patch, task)),
+      };
+      if (Object.keys(details).length > 0) {
+        await run(token, "update_task", { taskId: id, ...details });
+      }
+      if (patch.projectId !== undefined) {
+        const projectId = patch.projectId || (await defaultProject());
+        if (projectId !== task.projectId) {
+          await run(token, "move_task", { taskId: id, projectId });
+        }
+      }
+      const fresh = await getTask(id);
+      return fresh ? toTodo(fresh) : null;
+    },
+
+    async createProject(input) {
+      const result = await run(tokenOf(author), "create_project", {
+        name: input.name,
+        kind: "internal",
+        ...(await requesterArgs(author, input.ownerPerson)),
+      });
+      return toProject(result.data as ShohinProject, await memberPersonById());
+    },
+  });
+
   return {
     id: "todos-shohin",
+    forAuthor,
+    // Core before SDK contract 2.92 has no forAuthor: its edits are made as the service member.
+    ...forAuthor({ kind: "operator" }),
     capabilities: () => capabilities,
 
     async list(query) {
-      const groups = await anyOfGroups(query.visibility);
-      if (groups === "none") {
+      const groups = await matchGroups(query);
+      if (groups?.length === 0) {
         return { items: [] };
       }
       const statuses = query.statuses?.flatMap((status) => toShohinStatus(status) ?? []);
@@ -323,16 +465,15 @@ export function createShohinTodoProvider(params: {
         sort: query.sort === "due" ? "due" : "updated",
         limit: Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT),
         ...(query.cursor ? { cursor: query.cursor } : {}),
-        ...(groups === "all" ? {} : { anyOf: groups }),
+        ...(groups ? { anyOf: groups } : {}),
         ...(statuses ? { status: statuses } : {}),
         ...(query.projectId ? { projectId: query.projectId } : {}),
         ...(query.tag ? { tag: query.tag } : {}),
-        ...(query.assigneeAgent ? { assigneeAgentId: query.assigneeAgent } : {}),
         ...(query.dueBefore ? { dueBefore: query.dueBefore } : {}),
         ...(query.text ? { query: query.text.slice(0, 200) } : {}),
       };
       if (query.assigneePerson) {
-        const id = await memberIdOf(query.assigneePerson);
+        const id = await memberIdOf(config.people[query.assigneePerson]);
         if (!id) {
           return { items: [] };
         }
@@ -353,9 +494,7 @@ export function createShohinTodoProvider(params: {
 
     async create(input: TodoCreateRecord) {
       const target = shohinStatusOf(input.status);
-      const token = input.ownerPerson
-        ? readToken(principalOf(input.ownerPerson), env)
-        : serviceToken();
+      const token = tokenOf(input.createdBy);
       const args: Record<string, unknown> = {
         projectId: input.projectId ?? (await defaultProject()),
         title: input.title,
@@ -365,6 +504,7 @@ export function createShohinTodoProvider(params: {
         ...(input.dueAt ? { dueDate: input.dueAt } : {}),
         tags: input.tags,
         links: input.links,
+        ...(await requesterArgs(input.createdBy, input.ownerPerson)),
         ...(await assignmentArgs(input)),
         ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
       };
@@ -386,52 +526,16 @@ export function createShohinTodoProvider(params: {
         const replay = (await getTask(createdTask.id)) ?? createdTask;
         return { todo: await toTodo(replay), created: false };
       }
-      await walkStatus(createdTask.id, createdTask.status as ShohinStatus, target);
+      await walkStatus(token, createdTask.id, createdTask.status as ShohinStatus, target);
       const fresh = target === createdTask.status ? createdTask : await getTask(createdTask.id);
       return { todo: await toTodo(fresh ?? createdTask), created: true };
     },
 
-    async update(id, patch: TodoPatch) {
-      const task = await getTask(id);
-      if (!task) {
-        return null;
-      }
-      const target = patch.status === undefined ? undefined : shohinStatusOf(patch.status);
-      // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
-      // runs before the field edits.
-      if (target !== undefined) {
-        await walkStatus(id, task.status as ShohinStatus, target);
-      }
-      const details: Record<string, unknown> = {
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        ...(patch.description !== undefined ? { description: patch.description || null } : {}),
-        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
-        ...(patch.dueAt !== undefined ? { dueDate: patch.dueAt } : {}),
-        ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
-        ...(patch.links !== undefined ? { links: patch.links } : {}),
-        ...(await assignmentArgs(patch, task)),
-      };
-      if (Object.keys(details).length > 0) {
-        await runService("update_task", { taskId: id, ...details });
-      }
-      if (patch.projectId !== undefined) {
-        const projectId = patch.projectId || (await defaultProject());
-        if (projectId !== task.projectId) {
-          await runService("move_task", { taskId: id, projectId });
-        }
-      }
-      const fresh = await getTask(id);
-      return fresh ? toTodo(fresh) : null;
-    },
-
     async addNote(todoId, note: { author: TodoAuthor; text: string }) {
-      // A person's note is written with their own token, so Shohin records them as its author.
-      const token =
-        note.author.kind === "person"
-          ? readToken(principalOf(note.author.id ?? ""), env)
-          : serviceToken();
-      const agentId = note.author.kind === "agent" ? note.author.id : undefined;
-      const result = await call(token, "add_task_note", {
+      // An agent with its own member signs as that member; any other is named on the note.
+      const agentId =
+        note.author.kind === "agent" && !agentPrincipal(note.author) ? note.author.id : undefined;
+      const result = await call(tokenOf(note.author), "add_task_note", {
         taskId: todoId,
         body: note.text,
         ...(agentId ? { authorAgentId: agentId } : {}),
@@ -464,23 +568,12 @@ export function createShohinTodoProvider(params: {
       }
       return (await listOwnProjects()).find((project) => project.id === id) ?? null;
     },
-
-    async createProject(input) {
-      const token = input.ownerPerson
-        ? readToken(principalOf(input.ownerPerson), env)
-        : serviceToken();
-      const result = await run(token, "create_project", { name: input.name, kind: "internal" });
-      return toProject(result.data as ShohinProject, await memberPersonById());
-    },
   };
 
   function toNote(note: ShohinNote): TodoNote {
-    const person = personOf(note.author);
     const author: TodoAuthor = note.authorAgentId
       ? { kind: "agent", id: note.authorAgentId }
-      : person
-        ? { kind: "person", id: person }
-        : { kind: "operator" };
+      : (authorOf(note.author) ?? { kind: "operator" });
     return { id: note.id, todoId: note.taskId, author, text: note.body, createdAt: note.createdAt };
   }
 
@@ -500,7 +593,7 @@ export function createShohinTodoProvider(params: {
     return {
       id: project.id,
       name: project.name,
-      ownerPerson: personById.get(project.createdById) ?? null,
+      ownerPerson: (project.requestedById && personById.get(project.requestedById)) || null,
       archived: project.status === "archived",
     };
   }
