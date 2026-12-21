@@ -77,8 +77,8 @@ importers:
         specifier: ^4.0.0
         version: 4.1.9(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(@vitest/coverage-v8@4.1.10(vitest@4.1.9))(vite@8.1.3(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.0))
       wednesdayai:
-        specifier: ^0.6.6
-        version: 0.6.6(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.3)(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@napi-rs/canvas@0.1.100)(@types/express@5.0.6)(@types/node@24.19.5)(node-llama-cpp@3.16.2(typescript@5.9.3))
+        specifier: ^0.6.7
+        version: 0.6.7(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.3)(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@napi-rs/canvas@0.1.100)(@types/express@5.0.6)(@types/node@24.19.5)(node-llama-cpp@3.16.2(typescript@5.9.3))(vitest@4.1.9(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(@vitest/coverage-v8@4.1.10(vitest@4.1.9))(vite@8.1.3(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.0)))
 
 packages:
 
@@ -3652,11 +3652,6 @@ packages:
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
-  semver@7.8.5:
-    resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
-    engines: {node: '>=10'}
-    hasBin: true
-
   semver@7.8.6:
     resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
@@ -4181,13 +4176,17 @@ packages:
       '@napi-rs/canvas': ^0.1.89
       node-llama-cpp: 3.16.2
 
-  wednesdayai@0.6.6:
-    resolution: {integrity: sha512-oinn/peWYyju4nrhhcWbDCFhPD8IpV1U8AiFosohceFJhGiKanXPClMxZYYy26uEgQKz/WSpFrh+xTj85aKimQ==}
+  wednesdayai@0.6.7:
+    resolution: {integrity: sha512-jsAgJ1mZg2gQU9CaDsCjt5dpm23GPIRT6MNmcZkKQK6Us9sAt7N9uZWUYudsVKIwe9fnsBa1+BVXKCCZK3e1bA==}
     engines: {node: '>=26.0.0'}
     hasBin: true
     peerDependencies:
       '@napi-rs/canvas': ^0.1.89
       node-llama-cpp: 3.22.3
+      vitest: '>=4.0.0'
+    peerDependenciesMeta:
+      vitest:
+        optional: true
 
   whatwg-url@5.0.0:
     resolution: {integrity: sha512-saE57nupxk6v3HY35+jzBwYa0rKSy0XR8JSxZPwgLr7ys0IBzhGviA1/TUGJLmSVqs8pb9AnvICXEuOHLprYTw==}
@@ -7190,7 +7189,7 @@ snapshots:
       lodash.isstring: 4.0.1
       lodash.once: 4.1.1
       ms: 2.1.3
-      semver: 7.8.5
+      semver: 7.8.6
 
   jszip@3.10.1:
     dependencies:
@@ -7366,7 +7365,7 @@ snapshots:
 
   make-dir@4.0.0:
     dependencies:
-      semver: 7.8.5
+      semver: 7.8.6
 
   markdown-it@14.3.3:
     dependencies:
@@ -8279,8 +8278,6 @@ snapshots:
 
   safer-buffer@2.1.2: {}
 
-  semver@7.8.5: {}
-
   semver@7.8.6: {}
 
   send@1.2.1:
@@ -8906,7 +8903,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  wednesdayai@0.6.6(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.3)(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@napi-rs/canvas@0.1.100)(@types/express@5.0.6)(@types/node@24.19.5)(node-llama-cpp@3.16.2(typescript@5.9.3)):
+  wednesdayai@0.6.7(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.3)(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@napi-rs/canvas@0.1.100)(@types/express@5.0.6)(@types/node@24.19.5)(node-llama-cpp@3.16.2(typescript@5.9.3))(vitest@4.1.9(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(@vitest/coverage-v8@4.1.10(vitest@4.1.9))(vite@8.1.3(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.0))):
     dependencies:
       '@agentclientprotocol/sdk': 1.1.0(zod@4.4.3)
       '@aws-sdk/client-bedrock': 3.1189.0
@@ -8979,6 +8976,8 @@ snapshots:
       ws: 8.23.2
       yaml: 2.9.0
       zod: 4.4.3
+    optionalDependencies:
+      vitest: 4.1.9(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(@vitest/coverage-v8@4.1.10(vitest@4.1.9))(vite@8.1.3(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.0))
     transitivePeerDependencies:
       - '@discordjs/opus'
       - '@emnapi/core'
