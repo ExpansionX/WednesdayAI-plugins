@@ -7,8 +7,8 @@
       "description": "Web search via Brave Search API. Supports region-specific and localized search.",
       "kind": "web-search",
       "npmSpec": "@wednesdayai/brave-search",
-      "version": "1.0.2",
-      "integrity": "sha512-0tuHgk+hRAlCo6lsCQwXNEjMhNfugL5YrCTEkDhJJeKRM7UnIZOSCJUGhVN0PeiTuhrLohxnFfyUVjRRvzFb9w=="
+      "version": "1.0.3",
+      "integrity": "sha512-lcdVQxAUm8ioxe4HeF7ZxPPuAAZWSx/7ps2DMqsRa81AJl7C/w6mTnMI3EULDaGEXxOueuzrHrRLYRrBrb6k9g=="
     }
   ]
 }
