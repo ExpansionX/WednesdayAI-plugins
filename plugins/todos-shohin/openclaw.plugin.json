@@ -8,7 +8,10 @@
     "additionalProperties": false,
     "required": ["baseUrl", "service"],
     "properties": {
-      "baseUrl": { "type": "string", "pattern": "^(https://|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/|$))" },
+      "baseUrl": {
+        "type": "string",
+        "pattern": "^(https://|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/|$))"
+      },
       "service": {
         "type": "object",
         "additionalProperties": false,
@@ -19,6 +22,18 @@
         }
       },
       "people": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["email", "tokenEnv"],
+          "properties": {
+            "email": { "type": "string" },
+            "tokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$" }
+          }
+        }
+      },
+      "agents": {
         "type": "object",
         "additionalProperties": {
           "type": "object",
@@ -41,11 +56,15 @@
     },
     "service": {
       "label": "Service member",
-      "help": "A dedicated Shohin member (email and the env var holding its shn_ user token). Agent-only tasks are created as this member, and reads go through it."
+      "help": "A Shohin AI member kept for WednesdayAI (email and the env var holding its shn_ user token). Reads go through it, and it does the writing for agents without their own member."
     },
     "people": {
       "label": "People",
-      "help": "Per person key (session.identityLinks): their Shohin email and the env var holding their shn_ user token. A task is owned by the person whose token created it."
+      "help": "Per person key (session.identityLinks): their Shohin email and the env var holding their shn_ user token. A task is owned by the person it was requested by."
+    },
+    "agents": {
+      "label": "Agents",
+      "help": "Per agent id: its Shohin AI member's email and the env var holding its shn_ user token. The agent then writes as itself, and tasks can be assigned to it. Agents not listed here use the service member."
     },
     "defaultProjectId": {
       "label": "Default project",

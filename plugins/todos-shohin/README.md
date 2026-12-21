@@ -5,8 +5,10 @@ organization through Shohin's MCP endpoint. Every Tasks surface (the agent `todo
 Tasks panel, Needs you, the glance widget) reads and writes Shohin; the board, epics and time
 tracking stay in Shohin itself.
 
-Needs WednesdayAI 0.6.6 or later (the first published release with the todos SDK) and Shohin with PRs
-#168 and #169.
+Needs WednesdayAI 0.6.6 or later (the first published release with the todos SDK) and a
+Shohin that records who a task was requested by (PR #179). On WednesdayAI with SDK contract 2.92 or
+later, an agent's edits and new projects are also made as that agent; before that they are made as
+the service member.
 
 ## Install
 
@@ -23,9 +25,15 @@ wednesdayai plugins install @wednesdayai/todos-shohin
         "enabled": true,
         "config": {
           "baseUrl": "https://shohin.app",
-          "service": { "email": "wednesdayai@example.com", "tokenEnv": "SHOHIN_TOKEN_SERVICE" },
+          "service": {
+            "email": "wednesdayai@ai.shohin.invalid",
+            "tokenEnv": "SHOHIN_TOKEN_SERVICE"
+          },
           "people": {
             "alice": { "email": "alice@example.com", "tokenEnv": "SHOHIN_TOKEN_ALICE" }
+          },
+          "agents": {
+            "main": { "email": "monday@ai.shohin.invalid", "tokenEnv": "SHOHIN_TOKEN_MONDAY" }
           }
         }
       }
@@ -34,24 +42,35 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 }
 ```
 
-| Key                | Meaning                                                                                                                                            |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `baseUrl`          | Shohin's address. Must be https; plain http is accepted only for localhost.                                                                     |
-| `service`          | A Shohin member kept for WednesdayAI. Reads go through it, and tasks that belong to no person (an agent's own work) are created as it.             |
-| `people.<person>`  | Each person key from your identity links, with their Shohin email and the env var holding their Shohin API token.                                  |
-| `defaultProjectId` | Optional. The Shohin project for tasks created without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member. |
-| `timeoutMs`        | Optional. Per request, default 15000.                                                                                                              |
+| Key                | Meaning                                                                                                                                                                                                     |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `baseUrl`          | Shohin's address. Must be https; plain http is accepted only for localhost.                                                                                                                                 |
+| `service`          | A Shohin AI member kept for WednesdayAI. Reads go through it, and it writes for the operator and for agents without their own member. It must be an AI member: only those can create work for someone else. |
+| `people.<person>`  | Each person key from your identity links, with their Shohin email and the env var holding their Shohin API token.                                                                                           |
+| `agents.<agentId>` | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                           |
+| `defaultProjectId` | Optional. The Shohin project for tasks created without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member.                                                          |
+| `timeoutMs`        | Optional. Per request, default 15000.                                                                                                                                                                       |
 
-Tokens are Shohin `user` API tokens (`shn_…`, read-write), one per member, made under
-**Settings → Account → MCP API Tokens**. Put them in the gateway environment (for example
+Tokens are Shohin `user` API tokens (`shn_…`, read-write), one per member. A person makes theirs
+under **Settings → Account → MCP API Tokens**. An admin adds the AI members, and makes their tokens,
+under **Settings → Members**. Put them in the gateway environment (for example
 `~/.openclaw/.env`). Config only names the variables. The gateway reads `.env` only at startup,
 so restart the gateway after rotating a token.
 
 ## How Shohin maps onto Tasks
 
-- **Owner.** A task belongs to the person whose token created it. When an agent creates a task
-  for a person, the provider uses that person's token. Tasks made in Shohin by a member not in
-  `people`, and tasks the service member made, have no owner.
+- **Owner.** A task belongs to the person it was requested by, whoever created it. Tasks requested
+  by a member not in `people`, and tasks nobody asked for (an agent's own work), have no owner.
+- **Who did it.** A person's writes use their token and an agent's writes use its own, so Shohin's
+  history names them. An agent not in `agents` writes as the service member.
+- **Assigning to an agent.** An agent in `agents` is assigned as its AI member, so it shows on the
+  board like anyone else. Any other agent is assigned by name only.
+  Reassign an agent's open tasks before you remove it from `agents`, because they then show no
+  assignee here.
+- **People to configure.** Put everyone who assigns work to agents in `people`. An agent running
+  without a person doesn't list a task that was requested by someone who isn't there.
+- **Retries.** Shohin keeps idempotency keys per member, so the same key sent by two different
+  agents makes two tasks.
 - **Projects.** Tasks live in organization projects (never personal ones), so the service member
   can read them. Tasks in the default project show no project in Tasks.
 - **Statuses.** Shohin has no `blocked` status (it derives blocked from dependencies), so Tasks

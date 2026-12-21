@@ -8,6 +8,8 @@ export type TodosShohinConfig = {
   baseUrl: string;
   service: ShohinPrincipalConfig;
   people: Record<string, ShohinPrincipalConfig>;
+  /** Agent ids with their own Shohin AI member. An agent not listed acts as the service member. */
+  agents: Record<string, ShohinPrincipalConfig>;
   defaultProjectId?: string;
   timeoutMs?: number;
 };
@@ -42,41 +44,65 @@ export function checkBaseUrl(baseUrl: string): void {
   throw new Error("todos-shohin: config.baseUrl must use https (http only for localhost)");
 }
 
+function principals(
+  value: unknown,
+  key: "people" | "agents",
+): Record<string, ShohinPrincipalConfig> {
+  // No prototype, so an id such as "constructor" never finds an inherited value.
+  const found: Record<string, ShohinPrincipalConfig> = Object.create(null);
+  if (value === undefined) {
+    return found;
+  }
+  if (!isRecord(value)) {
+    throw new Error(`todos-shohin: config.${key} must be an object keyed by ${KEY_NOUN[key]}`);
+  }
+  for (const [name, entry] of Object.entries(value)) {
+    if (!name.trim()) {
+      throw new Error(`todos-shohin: config.${key} has an empty ${KEY_NOUN[key]} key`);
+    }
+    found[name] = principal(entry, `config.${key}.${name}`);
+  }
+  return found;
+}
+
+const KEY_NOUN = { people: "person", agents: "agent" };
+
+// Members are told apart by email, so one email means one principal.
+function requireDistinctEmails(config: Pick<TodosShohinConfig, "service" | "people" | "agents">) {
+  const seen = new Map<string, string>();
+  for (const key of ["people", "agents"] as const) {
+    for (const [name, { email }] of Object.entries(config[key])) {
+      const where = `config.${key}.${name}`;
+      if (email === config.service.email) {
+        throw new Error(
+          `todos-shohin: ${where} uses the service member's email; ownership would be ambiguous`,
+        );
+      }
+      const other = seen.get(email);
+      if (other !== undefined) {
+        throw new Error(
+          `todos-shohin: ${where} and ${other} share an email; ownership would be ambiguous`,
+        );
+      }
+      seen.set(email, where);
+    }
+  }
+}
+
 export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
   if (!isRecord(raw) || typeof raw.baseUrl !== "string") {
     throw new Error("todos-shohin: config.baseUrl (https URL) is required");
   }
   checkBaseUrl(raw.baseUrl);
   const service = principal(raw.service, "config.service");
-  const people: Record<string, ShohinPrincipalConfig> = {};
-  if (raw.people !== undefined) {
-    if (!isRecord(raw.people)) {
-      throw new Error("todos-shohin: config.people must be an object keyed by person");
-    }
-    for (const [person, value] of Object.entries(raw.people)) {
-      if (!person.trim()) {
-        throw new Error("todos-shohin: config.people has an empty person key");
-      }
-      people[person] = principal(value, `config.people.${person}`);
-      if (people[person].email === service.email) {
-        throw new Error(
-          `todos-shohin: config.people.${person} uses the service member's email; ownership would be ambiguous`,
-        );
-      }
-      const other = Object.keys(people).find(
-        (key) => key !== person && people[key].email === people[person].email,
-      );
-      if (other !== undefined) {
-        throw new Error(
-          `todos-shohin: config.people.${person} and config.people.${other} share an email; ownership would be ambiguous`,
-        );
-      }
-    }
-  }
+  const people = principals(raw.people, "people");
+  const agents = principals(raw.agents, "agents");
+  requireDistinctEmails({ service, people, agents });
   return {
     baseUrl: raw.baseUrl.replace(/\/+$/, ""),
     service,
     people,
+    agents,
     ...(typeof raw.defaultProjectId === "string" && raw.defaultProjectId.trim()
       ? { defaultProjectId: raw.defaultProjectId.trim() }
       : {}),
