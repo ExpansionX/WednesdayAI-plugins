@@ -48,20 +48,21 @@ function principals(
   value: unknown,
   key: "people" | "agents",
 ): Record<string, ShohinPrincipalConfig> {
+  // No prototype, so an id such as "constructor" never finds an inherited value.
+  const found: Record<string, ShohinPrincipalConfig> = Object.create(null);
   if (value === undefined) {
-    return {};
+    return found;
   }
   if (!isRecord(value)) {
     throw new Error(`todos-shohin: config.${key} must be an object keyed by ${KEY_NOUN[key]}`);
   }
-  return Object.fromEntries(
-    Object.entries(value).map(([name, entry]) => {
-      if (!name.trim()) {
-        throw new Error(`todos-shohin: config.${key} has an empty ${KEY_NOUN[key]} key`);
-      }
-      return [name, principal(entry, `config.${key}.${name}`)];
-    }),
-  );
+  for (const [name, entry] of Object.entries(value)) {
+    if (!name.trim()) {
+      throw new Error(`todos-shohin: config.${key} has an empty ${KEY_NOUN[key]} key`);
+    }
+    found[name] = principal(entry, `config.${key}.${name}`);
+  }
+  return found;
 }
 
 const KEY_NOUN = { people: "person", agents: "agent" };

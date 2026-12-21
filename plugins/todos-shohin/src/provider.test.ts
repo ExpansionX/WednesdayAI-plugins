@@ -63,6 +63,11 @@ describe("todos-shohin config", () => {
     expect(parse("monday@ai.shohin.invalid").agents.main?.tokenEnv).toBe("C");
   });
 
+  it("finds no principal for a name that only Object.prototype has", () => {
+    expect(config.agents.constructor).toBeUndefined();
+    expect(config.people.constructor).toBeUndefined();
+  });
+
   it("allows plain http only to this machine", () => {
     const service = { email: "svc@example.test", tokenEnv: "A" };
     expect(() => parseTodosShohinConfig({ baseUrl: "http://shohin.app", service })).toThrow(

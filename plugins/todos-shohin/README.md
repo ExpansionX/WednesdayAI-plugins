@@ -65,6 +65,10 @@ so restart the gateway after rotating a token.
   history names them. An agent not in `agents` writes as the service member.
 - **Assigning to an agent.** An agent in `agents` is assigned as its AI member, so it shows on the
   board like anyone else. Any other agent is assigned by name only.
+  Reassign an agent's open tasks before you remove it from `agents`, because they then show no
+  assignee here.
+- **People to configure.** Put everyone who assigns work to agents in `people`. An agent running
+  without a person doesn't list a task that was requested by someone who isn't there.
 - **Retries.** Shohin keeps idempotency keys per member, so the same key sent by two different
   agents makes two tasks.
 - **Projects.** Tasks live in organization projects (never personal ones), so the service member
