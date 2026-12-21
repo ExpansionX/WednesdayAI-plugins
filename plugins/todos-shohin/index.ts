@@ -1,0 +1,19 @@
+import type { OpenClawPluginApi } from "wednesdayai/plugin-sdk";
+import { parseTodosShohinConfig } from "./src/config.ts";
+import { createShohinTodoProvider } from "./src/provider.ts";
+import { createShohinCall } from "./src/shohin-client.ts";
+
+const plugin = {
+  id: "todos-shohin",
+  name: "Tasks (Shohin)",
+  version: "0.1.0",
+  description:
+    "Todos provider (ADR 2712) that keeps WednesdayAI Tasks in a Shohin organization through Shohin's MCP endpoint.",
+  register(api: OpenClawPluginApi) {
+    const config = parseTodosShohinConfig(api.pluginConfig);
+    const call = createShohinCall({ baseUrl: config.baseUrl, timeoutMs: config.timeoutMs });
+    api.registerTodoProvider(createShohinTodoProvider({ config, call }));
+  },
+};
+
+export default plugin;

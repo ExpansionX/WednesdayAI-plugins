@@ -1,0 +1,56 @@
+{
+  "id": "todos-shohin",
+  "name": "Tasks (Shohin)",
+  "description": "Todos provider (ADR 2712) that keeps WednesdayAI Tasks in a Shohin organization through Shohin's MCP endpoint.",
+  "kind": "todos",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["baseUrl", "service"],
+    "properties": {
+      "baseUrl": { "type": "string", "pattern": "^(https://|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/|$))" },
+      "service": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email", "tokenEnv"],
+        "properties": {
+          "email": { "type": "string" },
+          "tokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$" }
+        }
+      },
+      "people": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["email", "tokenEnv"],
+          "properties": {
+            "email": { "type": "string" },
+            "tokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$" }
+          }
+        }
+      },
+      "defaultProjectId": { "type": "string" },
+      "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 120000 }
+    }
+  },
+  "uiHints": {
+    "baseUrl": {
+      "label": "Shohin URL",
+      "help": "Base URL of the Shohin app, e.g. https://shohin.app. Must be https (http only for localhost)."
+    },
+    "service": {
+      "label": "Service member",
+      "help": "A dedicated Shohin member (email and the env var holding its shn_ user token). Agent-only tasks are created as this member, and reads go through it."
+    },
+    "people": {
+      "label": "People",
+      "help": "Per person key (session.identityLinks): their Shohin email and the env var holding their shn_ user token. A task is owned by the person whose token created it."
+    },
+    "defaultProjectId": {
+      "label": "Default project",
+      "help": "Shohin project for tasks created without a project. When unset, the provider uses (or creates) the service member's \"WednesdayAI tasks\" project."
+    },
+    "timeoutMs": { "label": "Request timeout (ms)", "help": "Per Shohin request; default 15000." }
+  }
+}

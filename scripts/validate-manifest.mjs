@@ -93,8 +93,9 @@ for (const id of pluginDirs) {
     }
   }
 
-  if (manifest.kind !== undefined && manifest.kind !== "memory") {
-    console.error(`validate-manifest: ${id}/openclaw.plugin.json kind "${manifest.kind}" is not a valid PluginKind (only "memory" currently allowed)`);
+  // Core's PluginKind (src/plugins/types.shared.ts): slot plugins only.
+  if (manifest.kind !== undefined && !["memory", "context-engine", "todos"].includes(manifest.kind)) {
+    console.error(`validate-manifest: ${id}/openclaw.plugin.json kind "${manifest.kind}" is not a valid PluginKind (memory, context-engine, todos)`);
     failures++;
   }
 
