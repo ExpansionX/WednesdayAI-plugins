@@ -1,6 +1,6 @@
 {
   "name": "@wednesdayai/todos-shohin",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": false,
   "description": "WednesdayAI Tasks stored in a Shohin organization (todos provider)",
   "repository": {
