@@ -29,8 +29,7 @@ const SERVICE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/
 
 /** Homebrew deletes `Cellar/node/<version>` on upgrade; its `opt` link follows the new version. */
 export function stableNodePath(execPath: string): string {
-  const [, prefix, formula] =
-    execPath.match(/^(.+)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/) ?? [];
+  const [, prefix, formula] = execPath.match(/^(.+)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/) ?? [];
   const linked = `${prefix}/opt/${formula}/bin/node`;
   return prefix && existsSync(linked) ? linked : execPath;
 }
