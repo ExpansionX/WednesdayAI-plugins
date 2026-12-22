@@ -31,7 +31,8 @@ const SLSA_PROVENANCE_V1 = "https://slsa.dev/provenance/v1";
 const IN_TOTO_PAYLOAD_TYPE = "application/vnd.in-toto+json";
 const SIGSTORE_TUF_MIRROR = "https://tuf-repo-cdn.sigstore.dev";
 const TIMEOUT_MS = 30_000;
-const MAX_ATTEMPTS = 10;
+// npm can take several minutes to serve a new version.
+const MAX_ATTEMPTS = 40;
 const RETRY_DELAY_MS = 15_000;
 
 export function expectedSignerIdentity(signer) {
