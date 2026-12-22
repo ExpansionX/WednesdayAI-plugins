@@ -101,7 +101,8 @@ their ids.
   personal projects, and so do the agents in their `personalAgents` in a direct chat. Older
   versions show none of them. Shohin lets only the owner in, so these reads and writes use the
   person's token, and Shohin's history shows the person even when an agent made the change. A note
-  still names the agent. Shohin refuses to move a task between a personal and an organization
+  still names the agent. A colleague's personal task assigned to you shows to you, never to your
+  agents. Shohin refuses to move a task between a personal and an organization
   project.
 - **Statuses.** Shohin has no `blocked` status (it derives blocked from dependencies), so Tasks
   offers the other six and refuses `blocked`. The provider walks Shohin's allowed transitions.
