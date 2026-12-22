@@ -1,4 +1,5 @@
 import type { OpenClawPluginApi } from "wednesdayai/plugin-sdk";
+import { registerShohinCli } from "./src/cli.ts";
 import { parseTodosShohinConfig } from "./src/config.ts";
 import { createShohinTodoProvider } from "./src/provider.ts";
 import { createShohinCall } from "./src/shohin-client.ts";
@@ -13,6 +14,7 @@ const plugin = {
     const config = parseTodosShohinConfig(api.pluginConfig);
     const call = createShohinCall({ baseUrl: config.baseUrl, timeoutMs: config.timeoutMs });
     api.registerTodoProvider(createShohinTodoProvider({ config, call }));
+    registerShohinCli(api, config);
   },
 };
 
