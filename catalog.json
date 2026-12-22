@@ -9,6 +9,15 @@
       "npmSpec": "@wednesdayai/brave-search",
       "version": "1.0.3",
       "integrity": "sha512-lcdVQxAUm8ioxe4HeF7ZxPPuAAZWSx/7ps2DMqsRa81AJl7C/w6mTnMI3EULDaGEXxOueuzrHrRLYRrBrb6k9g=="
+    },
+    {
+      "id": "todos-shohin",
+      "name": "Tasks (Shohin)",
+      "description": "Todos provider (ADR 2712) that keeps WednesdayAI Tasks in a Shohin organization through Shohin's MCP endpoint.",
+      "kind": "misc",
+      "npmSpec": "@wednesdayai/todos-shohin",
+      "version": "1.0.0",
+      "integrity": "sha512-ehde6JltU9YimVoUKGuqRDRU93rs6agB796SChJniSY3PJi/Ll7ptGwKgcIHqdnCLDLzorlCI2c8xjZ9Ig0V6w=="
     }
   ]
 }
