@@ -75,7 +75,7 @@ then uses `wss://`. Do not bind it to a LAN address over plain HTTP.
 - `POST /v1/audio/transcriptions`: OpenAI-compatible multipart upload (`file`, `model`,
   optional `language`, `response_format=text`), bearer token required. Repeat a `vocabulary`
   field for each name or term to spell exactly. WAV is decoded directly; other formats
-  (ogg, webm, mp3, m4a) need `ffmpeg` on the service's `PATH`.
+  (ogg, webm, mp3, m4a) need `ffmpeg` in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`.
 
 ## Not yet
 

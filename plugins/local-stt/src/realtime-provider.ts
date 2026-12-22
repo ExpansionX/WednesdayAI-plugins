@@ -19,6 +19,8 @@ export type TranscriptionSession = {
   connect(): Promise<void>;
   sendAudio(audio: Buffer): void;
   close(): void;
+  /** Finish the take now. Core waits for its onEndOfTurn; empty text means no speech. */
+  commit(): void;
 };
 export type LocalRealtimeProvider = {
   id: string;
@@ -149,18 +151,31 @@ export class LocalRealtimeSession implements TranscriptionSession {
     if (this.closing) {
       return;
     }
-    this.closing = true;
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
+      this.closing = true;
       ws?.terminate();
       this.finish(false);
       return;
     }
     if (this.req.providerConfig.commitStrategy === "vad") {
+      this.closing = true;
       ws.close();
       return;
     }
-    // Dictate: ask for the final text; the service sends it, then closes the socket.
+    this.commit();
+  }
+
+  commit(): void {
+    if (this.closing) {
+      return;
+    }
+    const ws = this.ws;
+    if (ws?.readyState !== WebSocket.OPEN) {
+      throw new Error("local-stt: not connected to the speech service");
+    }
+    // The service sends the final text, then closes the socket.
+    this.closing = true;
     ws.send(JSON.stringify({ type: "commit" }));
     setTimeout(() => ws.terminate(), FINAL_TEXT_TIMEOUT_MS).unref();
   }
