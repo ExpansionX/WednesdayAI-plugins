@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +24,16 @@ export const DEFAULT_PORT = 8178;
 export const TOKEN_ENV = "WEDNESDAYAI_STT_TOKEN";
 const MAIN = join(dirname(fileURLToPath(import.meta.url)), "..", "service", "main.ts");
 
+// launchd starts services with only the system directories, which hides Homebrew's ffmpeg.
+const SERVICE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
+/** Homebrew deletes `Cellar/node/<version>` on upgrade; its `opt` link follows the new version. */
+export function stableNodePath(execPath: string): string {
+  const [, prefix, formula] = execPath.match(/^(.+)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/) ?? [];
+  const linked = `${prefix}/opt/${formula}/bin/node`;
+  return prefix && existsSync(linked) ? linked : execPath;
+}
+
 export type InstallOptions = { host: string; port: number; model: string; memoryMax: string };
 
 export function serviceSpec(opts: InstallOptions, stateDir: string): ServiceSpec {
@@ -30,7 +41,7 @@ export function serviceSpec(opts: InstallOptions, stateDir: string): ServiceSpec
     id: SERVICE_ID,
     description: "WednesdayAI local speech-to-text (Parakeet)",
     command: [
-      process.execPath,
+      stableNodePath(process.execPath),
       MAIN,
       "--host",
       opts.host,
@@ -41,7 +52,7 @@ export function serviceSpec(opts: InstallOptions, stateDir: string): ServiceSpec
       "--state-dir",
       stateDir,
     ],
-    env: { NODE_ENV: "production" },
+    env: { NODE_ENV: "production", PATH: SERVICE_PATH },
     memoryMax: opts.memoryMax,
     logFile: join(stateDir, "logs", `${SERVICE_ID}.log`),
   };

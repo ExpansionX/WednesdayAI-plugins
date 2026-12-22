@@ -163,6 +163,49 @@ describe("local-stt realtime provider against the real service", () => {
     expect(rec.events.at(-2)).toBe(`transcript:${ends[0]!.slice("end_of_turn:".length)}`);
   });
 
+  it("commit(): reports the last phrase before a stop right after speaking, without an error", async () => {
+    const baseUrl = await service();
+    const rec = recorder();
+    const session = createLocalRealtimeProvider({}).createSession({
+      providerConfig: { baseUrl, apiKey: "tok" },
+      ...rec.callbacks,
+    });
+    await session.connect();
+    // Core's Dictate stop (#2969): commit(), wait for the committed text, then close().
+    for (const chunk of [pcm(1, 0.5), pcm(0.8, 0), pcm(0.7, 0.5)]) session.sendAudio(chunk);
+    session.commit();
+    session.sendAudio(pcm(1, 0.5));
+    await until(() => rec.events.some((e) => e.startsWith("end_of_turn")));
+    session.close();
+    await rec.done;
+    const ends = rec.events.filter((e) => e.startsWith("end_of_turn"));
+    expect(ends).toHaveLength(1);
+    expect(ends[0]).toMatch(/^end_of_turn:phrase 1 .* phrase 2 /);
+    expect(rec.events.some((e) => e.startsWith("error"))).toBe(false);
+  });
+
+  it("commit(): a silent take reports empty text, which core reads as no speech", async () => {
+    const baseUrl = await service();
+    const rec = recorder();
+    const session = createLocalRealtimeProvider({}).createSession({
+      providerConfig: { baseUrl, apiKey: "tok" },
+      ...rec.callbacks,
+    });
+    await session.connect();
+    session.sendAudio(pcm(1, 0));
+    session.commit();
+    await rec.done;
+    expect(rec.events).toEqual(["transcript:", "end_of_turn:"]);
+  });
+
+  it("commit(): throws when the service connection is gone, so core can report the lost take", () => {
+    const session = createLocalRealtimeProvider({}).createSession({
+      providerConfig: { apiKey: "tok" },
+      ...recorder().callbacks,
+    });
+    expect(() => session.commit()).toThrow(/not connected/);
+  });
+
   it("refuses to connect with a wrong token", async () => {
     const baseUrl = await service();
     const session = createLocalRealtimeProvider({}).createSession({

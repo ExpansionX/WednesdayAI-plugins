@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import {
   ensureToken,
   readEnvToken,
   serviceSpec,
+  stableNodePath,
   TOKEN_ENV,
 } from "./cli.ts";
 
@@ -96,5 +97,26 @@ describe("serviceSpec", () => {
       "--state-dir",
       "/s",
     ]);
+  });
+});
+
+describe("stableNodePath", () => {
+  it("uses Homebrew's link, which survives a Node upgrade, when it exists", async () => {
+    const prefix = await mkdtemp(join(tmpdir(), "stt-brew-"));
+    const cellar = join(prefix, "Cellar", "node", "26.1.0", "bin", "node");
+    expect(stableNodePath(cellar)).toBe(cellar);
+    await mkdir(join(prefix, "opt", "node", "bin"), { recursive: true });
+    await writeFile(join(prefix, "opt", "node", "bin", "node"), "");
+    expect(stableNodePath(cellar)).toBe(join(prefix, "opt", "node", "bin", "node"));
+    expect(stableNodePath("/usr/bin/node")).toBe("/usr/bin/node");
+  });
+});
+
+describe("serviceSpec PATH", () => {
+  it("covers Homebrew, because launchd's own PATH hides its ffmpeg", () => {
+    const spec = serviceSpec({ host: "h", port: 1, model: "m", memoryMax: "3G" }, "/s");
+    expect(spec.env.PATH?.split(":")).toEqual(
+      expect.arrayContaining(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]),
+    );
   });
 });
