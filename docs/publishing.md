@@ -14,6 +14,17 @@ Plugins are published to npm automatically via GitHub Actions when a release-ple
 
 There is no `NPM_TOKEN`. Publishing authenticates with npm trusted publishing (OIDC): the npm package must list this repo's `.github/workflows/release.yml` as a trusted publisher, and the publish job runs in the protected `npm-publish` GitHub environment. `--provenance` attaches the SLSA attestation that `scripts/verify-provenance.mjs` checks after every publish.
 
+## Setting up a new plugin on npm
+
+npm sets trusted publishers per package, and only once the package exists. There is no organization-wide rule. Before the first release PR of a new plugin merges, run this once, signed in to npm as a member of the `wednesdayai` organization:
+
+```bash
+npm login
+node scripts/npm-setup.mjs <plugin-id>
+```
+
+It publishes a placeholder version (`0.0.1-bootstrap`) if the package is missing, then adds `release.yml` in the `npm-publish` environment as the trusted publisher. npm asks for two-factor approval; tick the option to skip it for five minutes, so the second step doesn't ask again. If the release runs first, `publish` stops with this command in its error: run it, then use **Re-run failed jobs**.
+
 ## Must-bump-on-touch
 
 Release-please bumps the version of any plugin whose files changed since the last release. A docs-only commit inside `plugins/<id>/` still triggers a patch bump. This is intentional — it keeps the npm package in sync with the repo state.
