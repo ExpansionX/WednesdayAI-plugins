@@ -414,7 +414,11 @@ export function createShohinTodoProvider(params: {
     personal === undefined ? "all" : personal ? "personal" : "organization";
 
   /** The provider as the service member sees it or, with `person`, as that person does. */
-  function view(person?: string): ShohinView {
+  function view(person?: string, agentId?: string): ShohinView {
+    // Someone else's private task, assigned to this reader, is for the reader alone: its owner
+    // let in neither the reader's agents nor the people the service member answers.
+    const hidden = (task: ShohinTask): boolean =>
+      task.delegated === true && (person === undefined || agentId !== undefined);
     const personToken = () => readToken(principalOf(person ?? ""), env);
     const read = (tool: string, args: Record<string, unknown>) =>
       person === undefined ? runService(tool, args) : run(personToken(), tool, args);
@@ -466,8 +470,7 @@ export function createShohinTodoProvider(params: {
     async function getTask(id: string): Promise<ShohinTask | null> {
       try {
         const task = (await read("get_task", { taskId: id })).data as ShohinTask;
-        // A private task handed to the service member itself is not for everyone it answers.
-        return person === undefined && task.delegated ? null : task;
+        return hidden(task) ? null : task;
       } catch (error) {
         if (isNotFound(error)) {
           return null;
@@ -578,7 +581,9 @@ export function createShohinTodoProvider(params: {
           nextCursor: string | null;
         };
         const personal = await personalIds();
-        const items = await Promise.all(page.tasks.map((task) => toTodo(task, personal)));
+        const items = await Promise.all(
+          page.tasks.filter((task) => !hidden(task)).map((task) => toTodo(task, personal)),
+        );
         return page.nextCursor ? { items, nextCursor: page.nextCursor } : { items };
       },
 
@@ -630,6 +635,9 @@ export function createShohinTodoProvider(params: {
 
       async addNote(todoId, note: { author: TodoAuthor; text: string }) {
         const task = person === undefined ? null : await getTask(todoId);
+        if (person !== undefined && task === null) {
+          return null;
+        }
         const inPersonal = task !== null && isPersonal(task, await personalIds());
         // An agent with its own member signs as that member; any other is named on the note, and so
         // is every agent on a personal task, which only its owner's token can write.
@@ -693,7 +701,7 @@ export function createShohinTodoProvider(params: {
     forPersonal({ person, agentId }) {
       const entry = config.people[person];
       const allowed = agentId === undefined || entry?.personalAgents?.includes(agentId);
-      return entry && allowed ? view(person) : undefined;
+      return entry && allowed ? view(person, agentId) : undefined;
     },
   };
 }

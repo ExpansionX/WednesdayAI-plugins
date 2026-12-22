@@ -688,6 +688,38 @@ describe("personal projects", () => {
     expect(tools).not.toContain("transition_task");
   });
 
+  it("keeps a colleague's personal task from the agents of the person it is assigned to", async () => {
+    const theirs = { ...task("theirs", "secret"), delegated: true };
+    const call = async (_token: string, tool: string) => {
+      const data =
+        tool === "list_tasks"
+          ? { tasks: [theirs, task("mine", "home")], nextCursor: "next" }
+          : tool === "get_task"
+            ? theirs
+            : tool === "list_projects"
+              ? [{ id: "home", name: "Home", kind: "personal", status: "active" }]
+              : [who];
+      return { ok: true as const, data, replayed: false };
+    };
+    const provider = createShohinTodoProvider({ config: personalConfig, call, env });
+    const alone = provider.forPersonal({ person: "alice" })!;
+    expect((await alone.list({ visibility })).items.map((row) => row.id)).toEqual([
+      "theirs",
+      "mine",
+    ]);
+    expect(await alone.get("theirs")).toMatchObject({ personal: true });
+
+    // Alice let main in. The colleague who owns the task did not.
+    const helped = provider.forPersonal({ person: "alice", agentId: "main" })!;
+    const page = await helped.list({ visibility });
+    expect(page.items.map((row) => row.id)).toEqual(["mine"]);
+    expect(page.nextCursor).toBe("next");
+    expect(await helped.get("theirs")).toBeNull();
+    expect(await helped.update("theirs", { status: "done" })).toBeNull();
+    expect(await helped.listNotes("theirs")).toEqual([]);
+    expect(await helped.addNote("theirs", { author: monday, text: "x" })).toBeNull();
+  });
+
   it("refuses a personalAgents value that is not a list of agent ids", () => {
     const parse = (personalAgents: unknown) =>
       parseTodosShohinConfig({
