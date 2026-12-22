@@ -33,7 +33,7 @@ wednesdayai plugins install @wednesdayai/todos-shohin
             "alice": { "email": "alice@example.com", "tokenEnv": "SHOHIN_TOKEN_ALICE" }
           },
           "agents": {
-            "main": { "email": "monday@ai.shohin.invalid", "tokenEnv": "SHOHIN_TOKEN_MONDAY" }
+            "main": { "email": "monday@ai.shohin.invalid", "tokenEnv": "SHOHIN_TOKEN_MAIN" }
           }
         }
       }
@@ -56,6 +56,25 @@ under **Settings → Account → MCP API Tokens**. An admin adds the AI members,
 under **Settings → Members**. Put them in the gateway environment (for example
 `~/.openclaw/.env`). Config only names the variables. The gateway reads `.env` only at startup,
 so restart the gateway after rotating a token.
+
+## Let an agent manage the other agents' tokens
+
+A Shohin owner can make one AI member a manager under **Settings → Members → Edit** (needs Shohin
+PR #182). That agent can then add, rename and deactivate the other AI members through Shohin's MCP
+tools, and give them tokens with this command:
+
+```sh
+wednesdayai shohin-token legal-specialist --manager main --member Evelyn
+```
+
+It makes a read-write token for the member, stores it in `~/.openclaw/.env` as
+`SHOHIN_TOKEN_LEGAL_SPECIALIST`, and adds the agent to `agents`. The token is never printed, so it
+doesn't enter the agent's conversation. For an agent already in `agents`, leave out `--member`: the
+command replaces its token under the same variable name.
+
+Restart the gateway afterwards. Adding a new agent changes the config, so a gateway with automatic
+reload restarts by itself. Older tokens keep working until they are revoked, and the command lists
+their ids.
 
 ## How Shohin maps onto Tasks
 

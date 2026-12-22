@@ -452,14 +452,17 @@ describe("todos-shohin provider", () => {
 describe("todos-shohin plugin", () => {
   it("registers one todos provider from plugin config", () => {
     const registerTodoProvider = vi.fn();
+    const registerCli = vi.fn();
     plugin.register({
       pluginConfig: {
         baseUrl: "https://shohin.test",
         service: { email: "svc@example.test", tokenEnv: "SHOHIN_SVC" },
       },
       registerTodoProvider,
+      registerCli,
     } as never);
     expect(registerTodoProvider).toHaveBeenCalledTimes(1);
     expect(registerTodoProvider.mock.calls[0]?.[0]).toMatchObject({ id: "todos-shohin" });
+    expect(registerCli.mock.calls[0]?.[1]).toEqual({ commands: ["shohin-token"] });
   });
 });
