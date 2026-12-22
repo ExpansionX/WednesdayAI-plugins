@@ -98,22 +98,20 @@ function provision(): { env: NodeJS.ProcessEnv; emails: Record<string, string> }
 if (baseUrl && shohinDir && databaseUrl) {
   // Each case provisions an organization and drives Shohin over HTTP (the limit case makes 205 tasks).
   vi.setConfig({ testTimeout: 600_000, hookTimeout: 120_000 });
-  const makeProvider = async () => {
+  const makeProvider = async () => (await makeOrg()).provider;
+  const makeOrg = async () => {
     const { env, emails } = provision();
     const config = parseTodosShohinConfig({
       baseUrl,
       service: { email: emails.service, tokenEnv: "SHOHIN_SVC" },
       people: {
-        alice: { email: emails.alice, tokenEnv: "SHOHIN_ALICE" },
+        alice: { email: emails.alice, tokenEnv: "SHOHIN_ALICE", personalAgents: ["ops"] },
         bob: { email: emails.bob, tokenEnv: "SHOHIN_BOB" },
       },
       agents: { ops: { email: emails.ops, tokenEnv: "SHOHIN_OPS" } },
     });
-    return createShohinTodoProvider({
-      config,
-      call: createShohinCall({ baseUrl, timeoutMs: 60_000 }),
-      env,
-    });
+    const call = createShohinCall({ baseUrl, timeoutMs: 60_000 });
+    return { env, call, provider: createShohinTodoProvider({ config, call, env }) };
   };
   runTodoProviderConformance("todos-shohin (live Shohin)", makeProvider);
 
@@ -150,6 +148,69 @@ if (baseUrl && shohinDir && databaseUrl) {
       const alice = { kind: "person" as const, id: "alice" };
       const done = await provider.forAuthor(alice).update(todo.id, { status: "done" });
       expect(done?.status).toBe("done");
+    });
+
+    it("shows a person's personal project to them and the agent they let in, and nobody else", async () => {
+      const { env, call, provider } = await makeOrg();
+      const made = await call(env.SHOHIN_ALICE ?? "", "create_project", {
+        name: "Home",
+        kind: "personal",
+      });
+      if (!made.ok) {
+        throw new Error(made.error);
+      }
+      const home = (made.data as { id: string }).id;
+      const ops = { kind: "agent" as const, id: "ops" };
+      const view = provider.forPersonal({ person: "alice", agentId: "ops" });
+      if (!view) {
+        throw new Error("ops is in alice's personalAgents");
+      }
+      expect(await view.getProject(home)).toMatchObject({ name: "Home", personal: true });
+      const base = { status: "todo", priority: "medium", ownerPerson: "alice" } as const;
+      const { todo } = await view.create({
+        ...base,
+        title: "Book the dentist",
+        projectId: home,
+        tags: [],
+        links: [],
+        createdBy: ops,
+      });
+      expect(todo).toMatchObject({ personal: true, ownerPerson: "alice", projectId: home });
+      const { todo: shared } = await view.create({
+        ...base,
+        title: "Ship it",
+        tags: [],
+        links: [],
+        createdBy: ops,
+      });
+      expect(shared).not.toHaveProperty("personal");
+      const ids = async (from: typeof view, personal?: boolean) =>
+        (
+          await from.list({
+            visibility: { all: true },
+            ...(personal === undefined ? {} : { personal }),
+          })
+        ).items
+          .map((item) => item.id)
+          .toSorted();
+      expect(await ids(view)).toEqual([todo.id, shared.id].toSorted());
+      expect(await ids(view, true)).toEqual([todo.id]);
+      expect(await ids(view, false)).toEqual([shared.id]);
+      expect(await view.forAuthor(ops).update(todo.id, { status: "done" })).toMatchObject({
+        status: "done",
+        personal: true,
+      });
+      expect((await view.addNote(todo.id, { author: ops, text: "Booked" }))?.author).toEqual(ops);
+      await expect(
+        view.forAuthor(ops).update(shared.id, { projectId: home }),
+      ).rejects.toMatchObject({ code: "invalid-input" });
+
+      const bob = provider.forPersonal({ person: "bob" });
+      for (const other of [provider, bob!]) {
+        expect(await ids(other)).toEqual([shared.id]);
+        expect(await other.get(todo.id)).toBeNull();
+        expect(await other.getProject(home)).toBeNull();
+      }
     });
 
     it("shows an agent with no person only the unowned tasks it holds", async () => {

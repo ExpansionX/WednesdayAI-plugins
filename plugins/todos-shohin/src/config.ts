@@ -4,10 +4,13 @@
 
 export type ShohinPrincipalConfig = { email: string; tokenEnv: string };
 
+/** A person may let some agents see their personal projects while those agents help them. */
+export type ShohinPersonConfig = ShohinPrincipalConfig & { personalAgents?: string[] };
+
 export type TodosShohinConfig = {
   baseUrl: string;
   service: ShohinPrincipalConfig;
-  people: Record<string, ShohinPrincipalConfig>;
+  people: Record<string, ShohinPersonConfig>;
   /** Agent ids with their own Shohin AI member. An agent not listed acts as the service member. */
   agents: Record<string, ShohinPrincipalConfig>;
   defaultProjectId?: string;
@@ -23,6 +26,24 @@ function principal(value: unknown, where: string): ShohinPrincipalConfig {
     throw new Error(`todos-shohin: ${where} needs { email, tokenEnv }`);
   }
   return { email: value.email.trim().toLowerCase(), tokenEnv: value.tokenEnv };
+}
+
+function withPersonalAgents(
+  people: Record<string, ShohinPrincipalConfig>,
+  raw: unknown,
+): Record<string, ShohinPersonConfig> {
+  const found: Record<string, ShohinPersonConfig> = people;
+  for (const [name, entry] of Object.entries(found)) {
+    const agents = isRecord(raw) && isRecord(raw[name]) ? raw[name].personalAgents : undefined;
+    if (agents === undefined) {
+      continue;
+    }
+    if (!Array.isArray(agents) || !agents.every((id) => typeof id === "string" && id.trim())) {
+      throw new Error(`todos-shohin: config.people.${name}.personalAgents must list agent ids`);
+    }
+    entry.personalAgents = agents.map((id: string) => id.trim());
+  }
+  return found;
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -95,7 +116,7 @@ export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
   }
   checkBaseUrl(raw.baseUrl);
   const service = principal(raw.service, "config.service");
-  const people = principals(raw.people, "people");
+  const people = withPersonalAgents(principals(raw.people, "people"), raw.people);
   const agents = principals(raw.agents, "agents");
   requireDistinctEmails({ service, people, agents });
   return {

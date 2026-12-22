@@ -29,7 +29,8 @@
           "required": ["email", "tokenEnv"],
           "properties": {
             "email": { "type": "string" },
-            "tokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$" }
+            "tokenEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$" },
+            "personalAgents": { "type": "array", "items": { "type": "string", "minLength": 1 } }
           }
         }
       },
@@ -60,7 +61,7 @@
     },
     "people": {
       "label": "People",
-      "help": "Per person key (session.identityLinks): their Shohin email and the env var holding their shn_ user token. A task is owned by the person it was requested by."
+      "help": "Per person key (session.identityLinks): their Shohin email and the env var holding their shn_ user token. A task is owned by the person it was requested by. personalAgents lists the agent ids that may also see and change the person's personal projects while helping them; without it only the person can."
     },
     "agents": {
       "label": "Agents",

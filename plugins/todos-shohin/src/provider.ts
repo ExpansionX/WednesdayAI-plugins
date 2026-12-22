@@ -28,12 +28,19 @@ import {
 // person, the agent's own AI member, or the service member (an agent with no token, the
 // operator). A task's ownerPerson is the configured person it was requested by (Shohin
 // ADR-0021), whoever created it. Reads go through the service member, which sees every
-// organization project; nothing lives in personal projects. The default project is the
-// "no project" bucket: its tasks report no projectId and it is never listed.
+// organization project. Personal projects are reached only through forPersonal(), which reads and
+// writes them with that person's own token, because Shohin shows them to nobody else. The default
+// project is the "no project" bucket: its tasks report no projectId and it is never listed.
 
 const DEFAULT_PROJECT_NAME = "WednesdayAI tasks";
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
+
+// Core has these since SDK contract 2.93; the plugin also runs on older ones, which never call
+// forPersonal and so never see a personal row.
+type PersonalTodo = Todo & { personal?: true };
+type PersonalProject = TodoProject & { personal?: true };
+type PersonalQuery = TodoListQuery & { personal?: boolean };
 
 type ShohinPerson = { id: string; email: string } | null;
 type ShohinTask = {
@@ -54,6 +61,8 @@ type ShohinTask = {
   tags: string[];
   links: TodoLink[];
   notes?: ShohinNote[];
+  /** Someone else's personal task, assigned to the reading member. */
+  delegated?: boolean;
 };
 type ShohinNote = {
   id: string;
@@ -84,6 +93,7 @@ const INVALID_INPUT_CODES = new Set([
   "INVALID_FILTER",
   "INVALID_CURSOR",
   "INVALID_PARENT",
+  "INVALID_PROJECT_KIND",
   "INVALID_RELATION",
   "INVALID_REQUESTER",
   "UNRESOLVED_PREREQUISITES",
@@ -108,13 +118,18 @@ function isNotFound(error: unknown): boolean {
   return error instanceof TodoError && error.code === "not-found";
 }
 
+type ShohinView = TodoProvider & {
+  forAuthor(author: TodoAuthor): Pick<TodoProvider, "update" | "createProject">;
+};
+export type ShohinTodoProvider = ShohinView & {
+  forPersonal(viewer: { person: string; agentId?: string }): ShohinView | undefined;
+};
+
 export function createShohinTodoProvider(params: {
   config: TodosShohinConfig;
   call: ShohinCall;
   env?: NodeJS.ProcessEnv;
-}): TodoProvider & {
-  forAuthor(author: TodoAuthor): Pick<TodoProvider, "update" | "createProject">;
-} {
+}): ShohinTodoProvider {
   const { config, call } = params;
   const env = params.env ?? process.env;
   const personByEmail = new Map(
@@ -239,48 +254,6 @@ export function createShohinTodoProvider(params: {
       : {};
   }
 
-  async function toTodo(task: ShohinTask): Promise<Todo> {
-    if (task.requestedBy === undefined) {
-      throw new Error(
-        "todos-shohin: Shohin does not report who a task was requested by; update Shohin",
-      );
-    }
-    const owner = personOf(task.requestedBy);
-    const assigneeAgent = agentOf(task.assignee) ?? task.assigneeAgentId;
-    const assigneePerson = personOf(task.assignee);
-    const defaultId = await defaultProject();
-    return {
-      id: task.id,
-      title: task.title,
-      ...(task.description ? { description: task.description } : {}),
-      status: fromShohinStatus(task.status),
-      priority: task.priority,
-      ownerPerson: owner ?? null,
-      ...(assigneePerson ? { assigneePerson } : {}),
-      ...(assigneeAgent ? { assigneeAgent } : {}),
-      ...(task.projectId !== defaultId ? { projectId: task.projectId } : {}),
-      tags: task.tags,
-      ...(task.dueDate ? { dueAt: task.dueDate } : {}),
-      links: task.links ?? [],
-      createdBy: authorOf(task.createdBy) ?? { kind: "system" },
-      createdAt: task.createdAt,
-      updatedAt: task.updatedAt,
-      ...(task.completedAt ? { completedAt: task.completedAt } : {}),
-      providerUrl: `${config.baseUrl}/dashboard/tasks/${encodeURIComponent(task.id)}`,
-    };
-  }
-
-  async function getTask(id: string): Promise<ShohinTask | null> {
-    try {
-      return (await runService("get_task", { taskId: id })).data as ShohinTask;
-    } catch (error) {
-      if (isNotFound(error)) {
-        return null;
-      }
-      throw error;
-    }
-  }
-
   function shohinStatusOf(status: TodoStatus): ShohinStatus {
     const mapped = toShohinStatus(status);
     if (!mapped) {
@@ -400,176 +373,6 @@ export function createShohinTodoProvider(params: {
     projects: true,
   };
 
-  const forAuthor = (author: TodoAuthor): Pick<TodoProvider, "update" | "createProject"> => ({
-    async update(id, patch: TodoPatch) {
-      const task = await getTask(id);
-      if (!task) {
-        return null;
-      }
-      const token = tokenOf(author);
-      const target = patch.status === undefined ? undefined : shohinStatusOf(patch.status);
-      // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
-      // runs before the field edits.
-      if (target !== undefined) {
-        await walkStatus(token, id, task.status as ShohinStatus, target);
-      }
-      const details: Record<string, unknown> = {
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        ...(patch.description !== undefined ? { description: patch.description || null } : {}),
-        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
-        ...(patch.dueAt !== undefined ? { dueDate: patch.dueAt } : {}),
-        ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
-        ...(patch.links !== undefined ? { links: patch.links } : {}),
-        ...(await assignmentArgs(patch, task)),
-      };
-      if (Object.keys(details).length > 0) {
-        await run(token, "update_task", { taskId: id, ...details });
-      }
-      if (patch.projectId !== undefined) {
-        const projectId = patch.projectId || (await defaultProject());
-        if (projectId !== task.projectId) {
-          await run(token, "move_task", { taskId: id, projectId });
-        }
-      }
-      const fresh = await getTask(id);
-      return fresh ? toTodo(fresh) : null;
-    },
-
-    async createProject(input) {
-      const result = await run(tokenOf(author), "create_project", {
-        name: input.name,
-        kind: "internal",
-        ...(await requesterArgs(author, input.ownerPerson)),
-      });
-      return toProject(result.data as ShohinProject, await memberPersonById());
-    },
-  });
-
-  return {
-    id: "todos-shohin",
-    forAuthor,
-    // Core before SDK contract 2.92 has no forAuthor: its edits are made as the service member.
-    ...forAuthor({ kind: "operator" }),
-    capabilities: () => capabilities,
-
-    async list(query) {
-      const groups = await matchGroups(query);
-      if (groups?.length === 0) {
-        return { items: [] };
-      }
-      const statuses = query.statuses?.flatMap((status) => toShohinStatus(status) ?? []);
-      if (statuses && statuses.length === 0) {
-        return { items: [] };
-      }
-      const args: Record<string, unknown> = {
-        sort: query.sort === "due" ? "due" : "updated",
-        limit: Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT),
-        ...(query.cursor ? { cursor: query.cursor } : {}),
-        ...(groups ? { anyOf: groups } : {}),
-        ...(statuses ? { status: statuses } : {}),
-        ...(query.projectId ? { projectId: query.projectId } : {}),
-        ...(query.tag ? { tag: query.tag } : {}),
-        ...(query.dueBefore ? { dueBefore: query.dueBefore } : {}),
-        ...(query.text ? { query: query.text.slice(0, 200) } : {}),
-      };
-      if (query.assigneePerson) {
-        const id = await memberIdOf(config.people[query.assigneePerson]);
-        if (!id) {
-          return { items: [] };
-        }
-        args.assigneeId = id;
-      }
-      const page = (await runService("list_tasks", args)).data as {
-        tasks: ShohinTask[];
-        nextCursor: string | null;
-      };
-      const items = await Promise.all(page.tasks.map(toTodo));
-      return page.nextCursor ? { items, nextCursor: page.nextCursor } : { items };
-    },
-
-    async get(id) {
-      const task = await getTask(id);
-      return task ? toTodo(task) : null;
-    },
-
-    async create(input: TodoCreateRecord) {
-      const target = shohinStatusOf(input.status);
-      const token = tokenOf(input.createdBy);
-      const args: Record<string, unknown> = {
-        projectId: input.projectId ?? (await defaultProject()),
-        title: input.title,
-        ...(input.description ? { description: input.description } : {}),
-        status: target === "backlog" ? "backlog" : "todo",
-        priority: input.priority,
-        ...(input.dueAt ? { dueDate: input.dueAt } : {}),
-        tags: input.tags,
-        links: input.links,
-        ...(await requesterArgs(input.createdBy, input.ownerPerson)),
-        ...(await assignmentArgs(input)),
-        ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
-      };
-      const result: ShohinResult = await call(token, "create_task", args);
-      if (!result.ok) {
-        const existing = result.details?.resourceId;
-        if (result.code === "IDEMPOTENCY_CONFLICT" && typeof existing === "string") {
-          const replay = await getTask(existing);
-          if (replay) {
-            return { todo: await toTodo(replay), created: false };
-          }
-        }
-        throw failure("create_task", result);
-      }
-      const createdTask = result.data as ShohinTask;
-      // A replay answers the stored row as it is now (todos contract). A walk cut short by a
-      // crash is not resumed: that state can't be told apart from a later edit to the task.
-      if (result.replayed) {
-        const replay = (await getTask(createdTask.id)) ?? createdTask;
-        return { todo: await toTodo(replay), created: false };
-      }
-      await walkStatus(token, createdTask.id, createdTask.status as ShohinStatus, target);
-      const fresh = target === createdTask.status ? createdTask : await getTask(createdTask.id);
-      return { todo: await toTodo(fresh ?? createdTask), created: true };
-    },
-
-    async addNote(todoId, note: { author: TodoAuthor; text: string }) {
-      // An agent with its own member signs as that member; any other is named on the note.
-      const agentId =
-        note.author.kind === "agent" && !agentPrincipal(note.author) ? note.author.id : undefined;
-      const result = await call(tokenOf(note.author), "add_task_note", {
-        taskId: todoId,
-        body: note.text,
-        ...(agentId ? { authorAgentId: agentId } : {}),
-      });
-      if (!result.ok) {
-        if (result.code === "NOT_FOUND") {
-          return null;
-        }
-        throw failure("add_task_note", result);
-      }
-      return toNote(result.data as ShohinNote);
-    },
-
-    async listNotes(todoId) {
-      const task = await getTask(todoId);
-      return (task?.notes ?? []).map(toNote);
-    },
-
-    async listProjects(visibility: TodoProjectVisibility) {
-      const projects = await listOwnProjects();
-      if ("all" in visibility) {
-        return projects;
-      }
-      return projects.filter((project) => project.ownerPerson === visibility.ownerPerson);
-    },
-
-    async getProject(id) {
-      if (id === (await defaultProject())) {
-        return null;
-      }
-      return (await listOwnProjects()).find((project) => project.id === id) ?? null;
-    },
-  };
-
   function toNote(note: ShohinNote): TodoNote {
     const author: TodoAuthor = note.authorAgentId
       ? { kind: "agent", id: note.authorAgentId }
@@ -607,4 +410,290 @@ export function createShohinTodoProvider(params: {
       .filter((project) => project.id !== defaultId && project.kind !== "personal")
       .map((project) => toProject(project, personById));
   }
+  const scopeOf = (personal: boolean | undefined): "all" | "personal" | "organization" =>
+    personal === undefined ? "all" : personal ? "personal" : "organization";
+
+  /** The provider as the service member sees it or, with `person`, as that person does. */
+  function view(person?: string): ShohinView {
+    const personToken = () => readToken(principalOf(person ?? ""), env);
+    const read = (tool: string, args: Record<string, unknown>) =>
+      person === undefined ? runService(tool, args) : run(personToken(), tool, args);
+
+    /** The person's own personal projects; none in the service member's view. */
+    async function personalProjects(): Promise<ShohinProject[]> {
+      return person === undefined
+        ? []
+        : ((await read("list_projects", { scope: "personal" })).data as ShohinProject[]);
+    }
+    const personalIds = async (): Promise<ReadonlySet<string>> =>
+      new Set((await personalProjects()).map((project) => project.id));
+    const isPersonal = (task: ShohinTask, personal: ReadonlySet<string>): boolean =>
+      task.delegated === true || personal.has(task.projectId);
+
+    async function toTodo(task: ShohinTask, personal: ReadonlySet<string>): Promise<PersonalTodo> {
+      if (task.requestedBy === undefined) {
+        throw new Error(
+          "todos-shohin: Shohin does not report who a task was requested by; update Shohin",
+        );
+      }
+      const owner = personOf(task.requestedBy);
+      const assigneeAgent = agentOf(task.assignee) ?? task.assigneeAgentId;
+      const assigneePerson = personOf(task.assignee);
+      const defaultId = await defaultProject();
+      return {
+        id: task.id,
+        title: task.title,
+        ...(task.description ? { description: task.description } : {}),
+        status: fromShohinStatus(task.status),
+        priority: task.priority,
+        ownerPerson: owner ?? null,
+        ...(assigneePerson ? { assigneePerson } : {}),
+        ...(assigneeAgent ? { assigneeAgent } : {}),
+        // A delegated task's project is not the reader's to see.
+        ...(task.projectId !== defaultId && !task.delegated ? { projectId: task.projectId } : {}),
+        tags: task.tags,
+        ...(task.dueDate ? { dueAt: task.dueDate } : {}),
+        links: task.links ?? [],
+        createdBy: authorOf(task.createdBy) ?? { kind: "system" },
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+        ...(task.completedAt ? { completedAt: task.completedAt } : {}),
+        providerUrl: `${config.baseUrl}/dashboard/tasks/${encodeURIComponent(task.id)}`,
+        ...(isPersonal(task, personal) ? { personal: true as const } : {}),
+      };
+    }
+
+    async function getTask(id: string): Promise<ShohinTask | null> {
+      try {
+        const task = (await read("get_task", { taskId: id })).data as ShohinTask;
+        // A private task handed to the service member itself is not for everyone it answers.
+        return person === undefined && task.delegated ? null : task;
+      } catch (error) {
+        if (isNotFound(error)) {
+          return null;
+        }
+        throw error;
+      }
+    }
+
+    const forAuthor = (author: TodoAuthor): Pick<TodoProvider, "update" | "createProject"> => ({
+      async update(id, patch: TodoPatch) {
+        const task = await getTask(id);
+        if (!task) {
+          return null;
+        }
+        const personal = await personalIds();
+        // Only its owner can write a personal task, so an agent let in writes with their token.
+        const token = isPersonal(task, personal) ? personToken() : tokenOf(author);
+        if (
+          patch.projectId !== undefined &&
+          personal.has(patch.projectId || "") !== isPersonal(task, personal)
+        ) {
+          throw new TodoError(
+            "invalid-input",
+            "a task can't move between a personal and a shared project; create a new one there",
+          );
+        }
+        const target = patch.status === undefined ? undefined : shohinStatusOf(patch.status);
+        const details: Record<string, unknown> = {
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.description !== undefined ? { description: patch.description || null } : {}),
+          ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+          ...(patch.dueAt !== undefined ? { dueDate: patch.dueAt } : {}),
+          ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+          ...(patch.links !== undefined ? { links: patch.links } : {}),
+          ...(await assignmentArgs(patch, task)),
+        };
+        if (task.delegated && (patch.projectId !== undefined || Object.keys(details).length > 0)) {
+          throw new TodoError(
+            "invalid-input",
+            "only its owner can edit this task; you can change its status or add a note",
+          );
+        }
+        // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
+        // runs before the field edits.
+        if (target !== undefined) {
+          await walkStatus(token, id, task.status as ShohinStatus, target);
+        }
+        if (Object.keys(details).length > 0) {
+          await run(token, "update_task", { taskId: id, ...details });
+        }
+        if (patch.projectId !== undefined) {
+          const projectId = patch.projectId || (await defaultProject());
+          if (projectId !== task.projectId) {
+            await run(token, "move_task", { taskId: id, projectId });
+          }
+        }
+        const fresh = await getTask(id);
+        return fresh ? toTodo(fresh, personal) : null;
+      },
+
+      async createProject(input) {
+        const result = await run(tokenOf(author), "create_project", {
+          name: input.name,
+          kind: "internal",
+          ...(await requesterArgs(author, input.ownerPerson)),
+        });
+        return toProject(result.data as ShohinProject, await memberPersonById());
+      },
+    });
+
+    return {
+      id: "todos-shohin",
+      forAuthor,
+      // Core before SDK contract 2.92 has no forAuthor: its edits are made as the service member.
+      ...forAuthor({ kind: "operator" }),
+      capabilities: () => capabilities,
+
+      async list(query: PersonalQuery) {
+        const groups = await matchGroups(query);
+        if (groups?.length === 0) {
+          return { items: [] };
+        }
+        const statuses = query.statuses?.flatMap((status) => toShohinStatus(status) ?? []);
+        if (statuses && statuses.length === 0) {
+          return { items: [] };
+        }
+        const args: Record<string, unknown> = {
+          scope: scopeOf(person === undefined ? false : query.personal),
+          sort: query.sort === "due" ? "due" : "updated",
+          limit: Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT),
+          ...(query.cursor ? { cursor: query.cursor } : {}),
+          ...(groups ? { anyOf: groups } : {}),
+          ...(statuses ? { status: statuses } : {}),
+          ...(query.projectId ? { projectId: query.projectId } : {}),
+          ...(query.tag ? { tag: query.tag } : {}),
+          ...(query.dueBefore ? { dueBefore: query.dueBefore } : {}),
+          ...(query.text ? { query: query.text.slice(0, 200) } : {}),
+        };
+        if (query.assigneePerson) {
+          const id = await memberIdOf(config.people[query.assigneePerson]);
+          if (!id) {
+            return { items: [] };
+          }
+          args.assigneeId = id;
+        }
+        const page = (await read("list_tasks", args)).data as {
+          tasks: ShohinTask[];
+          nextCursor: string | null;
+        };
+        const personal = await personalIds();
+        const items = await Promise.all(page.tasks.map((task) => toTodo(task, personal)));
+        return page.nextCursor ? { items, nextCursor: page.nextCursor } : { items };
+      },
+
+      async get(id) {
+        const task = await getTask(id);
+        return task ? toTodo(task, await personalIds()) : null;
+      },
+
+      async create(input: TodoCreateRecord) {
+        const target = shohinStatusOf(input.status);
+        const personal = await personalIds();
+        const inPersonal = input.projectId !== undefined && personal.has(input.projectId);
+        const token = inPersonal ? personToken() : tokenOf(input.createdBy);
+        const args: Record<string, unknown> = {
+          projectId: input.projectId ?? (await defaultProject()),
+          title: input.title,
+          ...(input.description ? { description: input.description } : {}),
+          status: target === "backlog" ? "backlog" : "todo",
+          priority: input.priority,
+          ...(input.dueAt ? { dueDate: input.dueAt } : {}),
+          tags: input.tags,
+          links: input.links,
+          ...(inPersonal ? {} : await requesterArgs(input.createdBy, input.ownerPerson)),
+          ...(await assignmentArgs(input)),
+          ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+        };
+        const result: ShohinResult = await call(token, "create_task", args);
+        if (!result.ok) {
+          const existing = result.details?.resourceId;
+          if (result.code === "IDEMPOTENCY_CONFLICT" && typeof existing === "string") {
+            const replay = await getTask(existing);
+            if (replay) {
+              return { todo: await toTodo(replay, personal), created: false };
+            }
+          }
+          throw failure("create_task", result);
+        }
+        const createdTask = result.data as ShohinTask;
+        // A replay answers the stored row as it is now (todos contract). A walk cut short by a
+        // crash is not resumed: that state can't be told apart from a later edit to the task.
+        if (result.replayed) {
+          const replay = (await getTask(createdTask.id)) ?? createdTask;
+          return { todo: await toTodo(replay, personal), created: false };
+        }
+        await walkStatus(token, createdTask.id, createdTask.status as ShohinStatus, target);
+        const fresh = target === createdTask.status ? createdTask : await getTask(createdTask.id);
+        return { todo: await toTodo(fresh ?? createdTask, personal), created: true };
+      },
+
+      async addNote(todoId, note: { author: TodoAuthor; text: string }) {
+        const task = person === undefined ? null : await getTask(todoId);
+        const inPersonal = task !== null && isPersonal(task, await personalIds());
+        // An agent with its own member signs as that member; any other is named on the note, and so
+        // is every agent on a personal task, which only its owner's token can write.
+        const agentId =
+          note.author.kind === "agent" && (inPersonal || !agentPrincipal(note.author))
+            ? note.author.id
+            : undefined;
+        const token = inPersonal ? personToken() : tokenOf(note.author);
+        const result = await call(token, "add_task_note", {
+          taskId: todoId,
+          body: note.text,
+          ...(agentId ? { authorAgentId: agentId } : {}),
+        });
+        if (!result.ok) {
+          if (result.code === "NOT_FOUND") {
+            return null;
+          }
+          throw failure("add_task_note", result);
+        }
+        return toNote(result.data as ShohinNote);
+      },
+
+      async listNotes(todoId) {
+        const task = await getTask(todoId);
+        return (task?.notes ?? []).map(toNote);
+      },
+
+      async listProjects(visibility: TodoProjectVisibility) {
+        const projects = await listVisibleProjects();
+        if ("all" in visibility) {
+          return projects;
+        }
+        return projects.filter((project) => project.ownerPerson === visibility.ownerPerson);
+      },
+
+      async getProject(id) {
+        if (id === (await defaultProject())) {
+          return null;
+        }
+        return (await listVisibleProjects()).find((project) => project.id === id) ?? null;
+      },
+    };
+
+    async function listVisibleProjects(): Promise<PersonalProject[]> {
+      const mine = await personalProjects();
+      return [
+        ...(await listOwnProjects()),
+        ...mine.map((project) => ({
+          id: project.id,
+          name: project.name,
+          ownerPerson: person ?? null,
+          archived: project.status === "archived",
+          personal: true as const,
+        })),
+      ];
+    }
+  }
+
+  return {
+    ...view(),
+    forPersonal({ person, agentId }) {
+      const entry = config.people[person];
+      const allowed = agentId === undefined || entry?.personalAgents?.includes(agentId);
+      return entry && allowed ? view(person) : undefined;
+    },
+  };
 }
