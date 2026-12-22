@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 (2026-12-22)
+
+## What's Changed
+* feat(todos-shohin): show a person's personal projects to them and the agents they allow by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/32
+* fix(todos-shohin): keep a colleague's personal task from the assignee's agents by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/35
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.2.0...todos-shohin-v1.3.0
+
 ## 1.2.0 (2026-12-22)
 
 ## What's Changed
