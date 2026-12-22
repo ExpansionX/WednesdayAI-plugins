@@ -14,6 +14,20 @@ Plugins are published to npm automatically via GitHub Actions when a release-ple
 
 There is no `NPM_TOKEN`. Publishing authenticates with npm trusted publishing (OIDC): the npm package must list this repo's `.github/workflows/release.yml` as a trusted publisher, and the publish job runs in the protected `npm-publish` GitHub environment. `--provenance` attaches the SLSA attestation that `scripts/verify-provenance.mjs` checks after every publish.
 
+## First release of a new plugin
+
+npm has no scope-wide trusted publisher. A trusted publisher is set per package, and only on a package that already exists, so OIDC cannot make the first publish of a new `@wednesdayai/<id>`. Before a new plugin's first release PR merges, a maintainer logged in to npm runs once:
+
+```bash
+npm login                                          # if `npm whoami` fails
+node scripts/bootstrap-npm.mjs <id> --dry-run      # optional: show what it would do
+node scripts/bootstrap-npm.mjs <id>
+```
+
+It publishes a placeholder `@wednesdayai/<id>@0.0.1-bootstrap` under the `bootstrap` dist-tag, then runs `npm trust github` to trust `ExpansionX/WednesdayAI-plugins` `release.yml` in the `npm-publish` environment (publish permission only). npm asks for your 2FA code at each step. Re-running is safe: a package that exists skips the placeholder, and one that already trusts `release.yml` skips the trust.
+
+If a release PR merged first, the `publish` job fails with `<name> is not on npm yet`. Run the script, then **Re-run failed jobs** on that run.
+
 ## Must-bump-on-touch
 
 Release-please bumps the version of any plugin whose files changed since the last release. A docs-only commit inside `plugins/<id>/` still triggers a patch bump. This is intentional — it keeps the npm package in sync with the repo state.

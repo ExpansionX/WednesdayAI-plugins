@@ -104,6 +104,10 @@ jobs:
           VERSION=$(node -p 'require("./package.json").version')
           if npm view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
             echo "${NAME}@${VERSION} already published; skipping (re-run)"
+          elif ! npm view "${NAME}" name >/dev/null 2>&1; then
+            # Trusted publishing cannot create a package; npm would answer a bare E404.
+            echo "::error::${NAME} is not on npm yet. A maintainer runs 'node scripts/bootstrap-npm.mjs ${PLUGIN_PATH#plugins/}' once (logged in to npm), then uses Re-run failed jobs here."
+            exit 1
           else
             npm publish --provenance --access public
           fi
