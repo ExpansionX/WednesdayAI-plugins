@@ -1,4 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -175,7 +183,29 @@ describe("setAgentToken", () => {
       "an env var set outside the env file",
       {},
       { env: { SHOHIN_TOKEN_MAIN: "shn_main", SHOHIN_TOKEN_LEGAL_SPECIALIST: "x" } },
-      /set outside/,
+      /different value/,
+    ],
+    [
+      "an env var whose running value differs from the env file",
+      { agentId: "main", managerId: "helper", member: undefined },
+      {
+        config: {
+          ...baseConfig,
+          agents: {
+            ...baseConfig.agents,
+            helper: { email: "helper@ai.shohin.invalid", tokenEnv: "HELPER" },
+          },
+        },
+        members: [{ ...EVELYN, address: "monday@ai.shohin.invalid" }],
+        env: { SHOHIN_TOKEN_MAIN: "shn_inherited", HELPER: "shn_helper" },
+      },
+      /different value/,
+    ],
+    [
+      "moving a configured agent to another member",
+      { agentId: "main", managerId: "main", member: "Evelyn" },
+      {},
+      /already acts as monday@/,
     ],
   ])("refuses %s before making a token", async (_label, args, options, message) => {
     const before = readFileSync(envPath, "utf8");
@@ -208,11 +238,21 @@ describe("setAgentToken", () => {
 
   it("revokes the new token when it can't be stored", async () => {
     const { run, tool } = setup();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(envPath, { force: true });
+    mkdirSync(envPath);
     await expect(run()).rejects.toThrow(/could not write/);
     expect(tool("revoke_ai_member_token")).toMatchObject([
       { body: { params: { arguments: { memberId: "m-evelyn", tokenId: "t-new" } } } },
     ]);
+  });
+
+  it("keeps both tokens when two agents are set at the same time", async () => {
+    const helper = { ...EVELYN, id: "m-main", name: "Monday", address: "monday@ai.shohin.invalid" };
+    await Promise.all([
+      setup().run(),
+      setup({ members: [helper] }).run({ agentId: "main", member: undefined }),
+    ]);
+    expect(readFileSync(envPath, "utf8").match(new RegExp(NEW_TOKEN, "g"))).toHaveLength(2);
   });
 
   it("says the token is stored when only the config could not be saved", async () => {

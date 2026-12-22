@@ -70,7 +70,7 @@ wednesdayai shohin-token legal-specialist --manager main --member Evelyn
 It makes a read-write token for the member, stores it in `~/.openclaw/.env` as
 `SHOHIN_TOKEN_LEGAL_SPECIALIST`, and adds the agent to `agents`. The token is never printed, so it
 doesn't enter the agent's conversation. For an agent already in `agents`, leave out `--member`: the
-command replaces its token under the same variable name.
+command replaces its token under the same variable name. It never moves an agent to another member.
 
 Restart the gateway afterwards. Adding a new agent changes the config, so a gateway with automatic
 reload restarts by itself. Older tokens keep working until they are revoked, and the command lists

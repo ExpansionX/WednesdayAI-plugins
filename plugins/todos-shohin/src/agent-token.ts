@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { parseEnv } from "node:util";
+import { withFileLock } from "wednesdayai/plugin-sdk";
 import {
   parseTodosShohinConfig,
   readToken,
@@ -118,7 +120,7 @@ async function issueToken(params: {
   return { id, token };
 }
 
-export async function setAgentToken(params: {
+type AgentTokenParams = {
   agentId: string;
   /** The agent whose Shohin member is a manager of AI members. */
   managerId: string;
@@ -130,7 +132,24 @@ export async function setAgentToken(params: {
   envPath: string;
   saveAgent: (agentId: string, entry: ShohinPrincipalConfig) => Promise<void>;
   fetchImpl?: typeof fetch;
-}): Promise<AgentTokenResult> {
+};
+
+// Longer than a run can take: at most three requests, each with its own timeout.
+const LOCK_STALE_MS = 10 * 60_000;
+
+/** One run at a time per env file, so runs for several agents never drop each other's token. */
+export function setAgentToken(params: AgentTokenParams): Promise<AgentTokenResult> {
+  return withFileLock(
+    params.envPath,
+    {
+      retries: { retries: 120, factor: 1, minTimeout: 500, maxTimeout: 500 },
+      stale: LOCK_STALE_MS,
+    },
+    () => issueAndStore(params),
+  );
+}
+
+async function issueAndStore(params: AgentTokenParams): Promise<AgentTokenResult> {
   const { agentId, config, env, envPath } = params;
   const fetchImpl = params.fetchImpl ?? fetch;
   if (!params.agentIds.includes(agentId)) {
@@ -165,6 +184,12 @@ export async function setAgentToken(params: {
     email: member.address.toLowerCase(),
     tokenEnv: current?.tokenEnv ?? defaultTokenEnv(agentId),
   };
+  if (current && current.email !== entry.email) {
+    // Its open tasks would stay with the old member, out of the agent's sight.
+    throw new Error(
+      `todos-shohin: ${agentId} already acts as ${current.email}; to change that, edit config.agents yourself`,
+    );
+  }
   // Everything that can be refused is refused before Shohin makes a token.
   parseTodosShohinConfig({ ...config, agents: { ...config.agents, [agentId]: entry } });
   const others = [
@@ -175,10 +200,13 @@ export async function setAgentToken(params: {
   if (others.some((other) => other.tokenEnv === entry.tokenEnv)) {
     throw new Error(`todos-shohin: ${entry.tokenEnv} is already used by another member`);
   }
-  const envLines = (await readEnvFile(envPath)).split("\n");
-  if (env[entry.tokenEnv] && !envLines.some((line) => envLine(entry.tokenEnv).test(line))) {
-    // A variable that is already set wins over the env file, so the new token would never be read.
-    throw new Error(`todos-shohin: ${entry.tokenEnv} is set outside ${envPath}; change it there`);
+  const running = env[entry.tokenEnv];
+  if (running && running !== parseEnv(await readEnvFile(envPath))[entry.tokenEnv]) {
+    // A variable that is already set wins over the env file, so the new token might never be read.
+    throw new Error(
+      `todos-shohin: ${entry.tokenEnv} has a different value here than in ${envPath}. ` +
+        "Restart the gateway if the file just changed; otherwise it is also set somewhere else",
+    );
   }
 
   const issued = await issueToken({ config, managerToken, memberId: member.id, fetchImpl });
@@ -197,7 +225,7 @@ export async function setAgentToken(params: {
       : `Revoke the new token ${issued.id} in Shohin`;
     throw new Error(`todos-shohin: could not write ${envPath}: ${errorText(error)}. ${cleanup}.`);
   }
-  if (current?.email !== entry.email) {
+  if (!current) {
     try {
       await params.saveAgent(agentId, entry);
     } catch (error) {

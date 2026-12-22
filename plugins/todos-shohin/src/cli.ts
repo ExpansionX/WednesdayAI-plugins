@@ -1,7 +1,11 @@
 import { join } from "node:path";
 import { listAgentIds, type OpenClawPluginApi } from "wednesdayai/plugin-sdk";
 import { setAgentToken } from "./agent-token.ts";
-import type { ShohinPrincipalConfig, TodosShohinConfig } from "./config.ts";
+import {
+  parseTodosShohinConfig,
+  type ShohinPrincipalConfig,
+  type TodosShohinConfig,
+} from "./config.ts";
 
 type RuntimeConfig = OpenClawPluginApi["runtime"]["config"];
 
@@ -24,6 +28,8 @@ async function saveAgent(
     ...(plugin.config.agents as Record<string, unknown> | undefined),
     [agentId]: entry,
   };
+  // The file may have changed since this command started; a duplicate would stop the plugin loading.
+  parseTodosShohinConfig(plugin.config);
   await runtimeConfig.writeConfigFile(next, writeOptions);
 }
 
