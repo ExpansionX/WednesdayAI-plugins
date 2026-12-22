@@ -98,7 +98,7 @@ their ids.
 - **Projects.** Shared tasks live in organization projects, which the service member can read.
   Tasks in the default project show no project in Tasks.
 - **Personal projects.** On WednesdayAI with SDK contract 2.93 or later, a person also sees their own
-  personal projects, and so do the agents in their `personalAgents`, except in a group chat. Older
+  personal projects, and so do the agents in their `personalAgents` in a direct chat. Older
   versions show none of them. Shohin lets only the owner in, so these reads and writes use the
   person's token, and Shohin's history shows the person even when an agent made the change. A note
   still names the agent. Shohin refuses to move a task between a personal and an organization

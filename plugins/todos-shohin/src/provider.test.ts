@@ -645,6 +645,45 @@ describe("personal projects", () => {
     expect(calls.some((entry) => /update|move|transition/.test(entry.tool))).toBe(false);
   });
 
+  it("hides a personal task delegated to the service member", async () => {
+    const delegated = { ...task("theirs", "secret"), delegated: true };
+    const call = async (_token: string, tool: string, args: Record<string, unknown>) => {
+      const data =
+        tool === "list_tasks"
+          ? // Shohin leaves personal tasks out only when asked for organization ones.
+            { tasks: args.scope === "organization" ? [] : [delegated], nextCursor: null }
+          : tool === "get_task"
+            ? delegated
+            : [who];
+      return { ok: true as const, data, replayed: false };
+    };
+    const provider = createShohinTodoProvider({ config: personalConfig, call, env });
+    expect((await provider.list({ visibility: { all: true } })).items).toEqual([]);
+    expect(await provider.get("theirs")).toBeNull();
+    expect(await provider.update("theirs", { title: "x" })).toBeNull();
+  });
+
+  it("refuses to edit the fields of someone else's personal task before moving its status", async () => {
+    const tools: string[] = [];
+    const call = async (_token: string, tool: string) => {
+      tools.push(tool);
+      const data =
+        tool === "get_task"
+          ? { ...task("theirs", "secret"), delegated: true }
+          : tool === "list_projects"
+            ? []
+            : [who];
+      return { ok: true as const, data, replayed: false };
+    };
+    const view = createShohinTodoProvider({ config: personalConfig, call, env }).forPersonal({
+      person: "alice",
+    })!;
+    await expect(view.update("theirs", { status: "done", title: "x" })).rejects.toMatchObject({
+      code: "invalid-input",
+    });
+    expect(tools).not.toContain("transition_task");
+  });
+
   it("refuses a personalAgents value that is not a list of agent ids", () => {
     const parse = (personalAgents: unknown) =>
       parseTodosShohinConfig({

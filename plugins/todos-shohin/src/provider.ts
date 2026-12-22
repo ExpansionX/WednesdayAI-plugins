@@ -465,7 +465,9 @@ export function createShohinTodoProvider(params: {
 
     async function getTask(id: string): Promise<ShohinTask | null> {
       try {
-        return (await read("get_task", { taskId: id })).data as ShohinTask;
+        const task = (await read("get_task", { taskId: id })).data as ShohinTask;
+        // A private task handed to the service member itself is not for everyone it answers.
+        return person === undefined && task.delegated ? null : task;
       } catch (error) {
         if (isNotFound(error)) {
           return null;
@@ -493,11 +495,6 @@ export function createShohinTodoProvider(params: {
           );
         }
         const target = patch.status === undefined ? undefined : shohinStatusOf(patch.status);
-        // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
-        // runs before the field edits.
-        if (target !== undefined) {
-          await walkStatus(token, id, task.status as ShohinStatus, target);
-        }
         const details: Record<string, unknown> = {
           ...(patch.title !== undefined ? { title: patch.title } : {}),
           ...(patch.description !== undefined ? { description: patch.description || null } : {}),
@@ -507,6 +504,17 @@ export function createShohinTodoProvider(params: {
           ...(patch.links !== undefined ? { links: patch.links } : {}),
           ...(await assignmentArgs(patch, task)),
         };
+        if (task.delegated && Object.keys(details).length > 0) {
+          throw new TodoError(
+            "invalid-input",
+            "only its owner can edit this task; you can change its status or add a note",
+          );
+        }
+        // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
+        // runs before the field edits.
+        if (target !== undefined) {
+          await walkStatus(token, id, task.status as ShohinStatus, target);
+        }
         if (Object.keys(details).length > 0) {
           await run(token, "update_task", { taskId: id, ...details });
         }
@@ -547,7 +555,7 @@ export function createShohinTodoProvider(params: {
           return { items: [] };
         }
         const args: Record<string, unknown> = {
-          ...(person === undefined ? {} : { scope: scopeOf(query.personal) }),
+          scope: scopeOf(person === undefined ? false : query.personal),
           sort: query.sort === "due" ? "due" : "updated",
           limit: Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT),
           ...(query.cursor ? { cursor: query.cursor } : {}),
