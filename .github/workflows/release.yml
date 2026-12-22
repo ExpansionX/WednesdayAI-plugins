@@ -104,7 +104,7 @@ jobs:
           VERSION=$(node -p 'require("./package.json").version')
           if npm view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
             echo "${NAME}@${VERSION} already published; skipping (re-run)"
-          elif ! npm view "${NAME}" name >/dev/null 2>&1; then
+          elif npm view "${NAME}" name 2>&1 | grep -q E404; then
             echo "::error::${NAME} is not on npm yet. Run node scripts/npm-setup.mjs ${PLUGIN_PATH#plugins/}, then re-run the failed jobs."
             exit 1
           else
