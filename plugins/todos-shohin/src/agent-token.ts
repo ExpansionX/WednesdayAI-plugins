@@ -8,7 +8,7 @@ import {
 } from "./config.ts";
 import { createShohinCall, ShohinTransportError } from "./shohin-client.ts";
 
-// Gives an agent its own Shohin token as a manager of AI members (Shohin ADR-0022). The token goes
+// Gives an agent its own Shohin token as a manager of AI members (Shohin ADR-0023). The token goes
 // from Shohin's answer into the env file; no result or error here may contain it, because an agent
 // runs this and reads the output.
 
