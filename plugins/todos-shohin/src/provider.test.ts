@@ -671,7 +671,7 @@ describe("personal projects", () => {
         tool === "get_task"
           ? { ...task("theirs", "secret"), delegated: true }
           : tool === "list_projects"
-            ? []
+            ? [{ id: "home", name: "Home", kind: "personal", status: "active" }]
             : [who];
       return { ok: true as const, data, replayed: false };
     };
@@ -681,6 +681,10 @@ describe("personal projects", () => {
     await expect(view.update("theirs", { status: "done", title: "x" })).rejects.toMatchObject({
       code: "invalid-input",
     });
+    // Both projects are personal, but the task isn't hers to move.
+    await expect(
+      view.update("theirs", { status: "done", projectId: "home" }),
+    ).rejects.toMatchObject({ code: "invalid-input" });
     expect(tools).not.toContain("transition_task");
   });
 

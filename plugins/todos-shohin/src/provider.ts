@@ -504,7 +504,7 @@ export function createShohinTodoProvider(params: {
           ...(patch.links !== undefined ? { links: patch.links } : {}),
           ...(await assignmentArgs(patch, task)),
         };
-        if (task.delegated && Object.keys(details).length > 0) {
+        if (task.delegated && (patch.projectId !== undefined || Object.keys(details).length > 0)) {
           throw new TodoError(
             "invalid-input",
             "only its owner can edit this task; you can change its status or add a note",
