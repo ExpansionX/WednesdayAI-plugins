@@ -30,7 +30,11 @@ wednesdayai plugins install @wednesdayai/todos-shohin
             "tokenEnv": "SHOHIN_TOKEN_SERVICE"
           },
           "people": {
-            "alice": { "email": "alice@example.com", "tokenEnv": "SHOHIN_TOKEN_ALICE" }
+            "alice": {
+              "email": "alice@example.com",
+              "tokenEnv": "SHOHIN_TOKEN_ALICE",
+              "personalAgents": ["main"]
+            }
           },
           "agents": {
             "main": { "email": "monday@ai.shohin.invalid", "tokenEnv": "SHOHIN_TOKEN_MAIN" }
@@ -42,14 +46,15 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 }
 ```
 
-| Key                | Meaning                                                                                                                                                                                                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `baseUrl`          | Shohin's address. Must be https; plain http is accepted only for localhost.                                                                                                                                 |
-| `service`          | A Shohin AI member kept for WednesdayAI. Reads go through it, and it writes for the operator and for agents without their own member. It must be an AI member: only those can create work for someone else. |
-| `people.<person>`  | Each person key from your identity links, with their Shohin email and the env var holding their Shohin API token.                                                                                           |
-| `agents.<agentId>` | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                           |
-| `defaultProjectId` | Optional. The Shohin project for tasks created without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member.                                                          |
-| `timeoutMs`        | Optional. Per request, default 15000.                                                                                                                                                                       |
+| Key                              | Meaning                                                                                                                                                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `baseUrl`                        | Shohin's address. Must be https; plain http is accepted only for localhost.                                                                                                                                 |
+| `service`                        | A Shohin AI member kept for WednesdayAI. Reads go through it, and it writes for the operator and for agents without their own member. It must be an AI member: only those can create work for someone else. |
+| `people.<person>`                | Each person key from your identity links, with their Shohin email and the env var holding their Shohin API token.                                                                                           |
+| `people.<person>.personalAgents` | Optional. Agent ids that may see and change this person's Shohin personal projects while helping them. Unset: only the person sees them, in the Tasks panel. Needs SDK contract 2.93.                       |
+| `agents.<agentId>`               | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                           |
+| `defaultProjectId`               | Optional. The Shohin project for tasks created without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member.                                                          |
+| `timeoutMs`                      | Optional. Per request, default 15000.                                                                                                                                                                       |
 
 Tokens are Shohin `user` API tokens (`shn_…`, read-write), one per member. A person makes theirs
 under **Settings → Account → MCP API Tokens**. An admin adds the AI members, and makes their tokens,
@@ -90,8 +95,14 @@ their ids.
   without a person doesn't list a task that was requested by someone who isn't there.
 - **Retries.** Shohin keeps idempotency keys per member, so the same key sent by two different
   agents makes two tasks.
-- **Projects.** Tasks live in organization projects (never personal ones), so the service member
-  can read them. Tasks in the default project show no project in Tasks.
+- **Projects.** Shared tasks live in organization projects, which the service member can read.
+  Tasks in the default project show no project in Tasks.
+- **Personal projects.** On WednesdayAI with SDK contract 2.93 or later, a person also sees their own
+  personal projects, and so do the agents in their `personalAgents`, except in a group chat. Older
+  versions show none of them. Shohin lets only the owner in, so these reads and writes use the
+  person's token, and Shohin's history shows the person even when an agent made the change. A note
+  still names the agent. Shohin refuses to move a task between a personal and an organization
+  project.
 - **Statuses.** Shohin has no `blocked` status (it derives blocked from dependencies), so Tasks
   offers the other six and refuses `blocked`. The provider walks Shohin's allowed transitions.
 - **Epics, subtasks and time** stay Shohin features.

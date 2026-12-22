@@ -466,3 +466,194 @@ describe("todos-shohin plugin", () => {
     expect(registerCli.mock.calls[0]?.[1]).toEqual({ commands: ["shohin-token"] });
   });
 });
+
+describe("personal projects", () => {
+  const env = { SHOHIN_SVC: "svc", SHOHIN_ALICE: "alice", SHOHIN_MAIN: "main" };
+  const personalConfig = parseTodosShohinConfig({
+    baseUrl: "https://shohin.test/",
+    service: { email: "svc@example.test", tokenEnv: "SHOHIN_SVC" },
+    people: {
+      alice: {
+        email: "alice@example.test",
+        tokenEnv: "SHOHIN_ALICE",
+        personalAgents: ["main"],
+      },
+    },
+    agents: { main: { email: "monday@ai.test", tokenEnv: "SHOHIN_MAIN" } },
+    defaultProjectId: "default",
+  });
+  const who = { id: "u-alice", email: "alice@example.test" };
+  const task = (id: string, projectId: string) => ({
+    id,
+    title: id,
+    description: null,
+    status: "todo",
+    priority: "medium",
+    dueDate: null,
+    completedAt: null,
+    createdAt: "2026-12-22T00:00:00.000Z",
+    updatedAt: "2026-12-22T00:00:00.000Z",
+    projectId,
+    assignee: null,
+    createdBy: who,
+    requestedBy: who,
+    assigneeAgentId: null,
+    tags: [],
+    links: [],
+  });
+
+  /** Like Shohin: only Alice's token reaches the personal project and its task. */
+  function fakeShohin() {
+    const calls: Array<{ token: string; tool: string; args: Record<string, unknown> }> = [];
+    const call = async (token: string, tool: string, args: Record<string, unknown>) => {
+      calls.push({ token, tool, args });
+      const ok = (data: unknown) => ({ ok: true as const, data, replayed: false });
+      const missing = { ok: false as const, code: "NOT_FOUND", error: "Task not found" };
+      const mine = token === "alice";
+      switch (tool) {
+        case "list_assignees":
+          return ok([who, { id: "u-main", email: "monday@ai.test" }]);
+        case "list_projects": {
+          const home = { id: "home", name: "Home", kind: "personal", status: "active" };
+          const site = { id: "site", name: "Website", kind: "internal", status: "active" };
+          return ok(
+            args.scope === "personal"
+              ? mine
+                ? [{ ...home, requestedById: who.id }]
+                : []
+              : [{ ...site, requestedById: who.id }],
+          );
+        }
+        case "list_tasks": {
+          const rows = [
+            ...(args.scope === "personal" ? [] : [task("shared", "site")]),
+            ...(mine && args.scope !== "organization" ? [task("private", "home")] : []),
+          ];
+          return ok({ tasks: rows, nextCursor: null });
+        }
+        case "get_task":
+          return args.taskId === "shared"
+            ? ok(task("shared", "site"))
+            : args.taskId === "private" && mine
+              ? ok(task("private", "home"))
+              : missing;
+        case "create_task":
+          return ok(task("new", String(args.projectId)));
+        case "add_task_note":
+          return ok({
+            id: "n1",
+            body: args.body,
+            createdAt: "2026-12-22T00:00:00.000Z",
+            author: who,
+            authorAgentId: args.authorAgentId ?? null,
+            taskId: args.taskId,
+          });
+        default:
+          return ok(task(String(args.taskId), "home"));
+      }
+    };
+    return { calls, provider: createShohinTodoProvider({ config: personalConfig, call, env }) };
+  }
+  const visibility = { ownerPerson: "alice" };
+  const monday = { kind: "agent", id: "main" } as const;
+
+  it("opens them to the person and the agents they let in", () => {
+    const { provider } = fakeShohin();
+    expect(provider.forPersonal({ person: "alice" })).toBeDefined();
+    expect(provider.forPersonal({ person: "alice", agentId: "main" })).toBeDefined();
+    expect(provider.forPersonal({ person: "alice", agentId: "legal" })).toBeUndefined();
+    expect(provider.forPersonal({ person: "bob" })).toBeUndefined();
+  });
+
+  it("lists nothing personal in the plain provider", async () => {
+    const { provider, calls } = fakeShohin();
+    expect((await provider.list({ visibility })).items.map((row) => row.id)).toEqual(["shared"]);
+    expect(await provider.get("private")).toBeNull();
+    expect((await provider.listProjects({ all: true })).map((row) => row.id)).toEqual(["site"]);
+    expect(await provider.getProject("home")).toBeNull();
+    expect(calls.every((entry) => entry.token === "svc")).toBe(true);
+  });
+
+  it("marks personal rows and projects, and filters by side", async () => {
+    const view = fakeShohin().provider.forPersonal({ person: "alice" })!;
+    const list = async (query: { personal?: boolean }) =>
+      (await view.list({ visibility, ...query })).items;
+    expect(await list({})).toMatchObject([{ id: "shared" }, { id: "private", personal: true }]);
+    expect((await list({}))[0]).not.toHaveProperty("personal");
+    expect((await list({ personal: true })).map((row) => row.id)).toEqual(["private"]);
+    expect((await list({ personal: false })).map((row) => row.id)).toEqual(["shared"]);
+    expect(await view.listProjects(visibility)).toMatchObject([
+      { id: "site" },
+      { id: "home", name: "Home", ownerPerson: "alice", personal: true },
+    ]);
+  });
+
+  it("writes personal tasks as the person and shared ones as the agent", async () => {
+    const { provider, calls } = fakeShohin();
+    const view = provider.forPersonal({ person: "alice", agentId: "main" })!;
+    const writer = view.forAuthor(monday);
+    const last = (tool: string) => calls.findLast((entry) => entry.tool === tool);
+
+    await writer.update("private", { title: "x" });
+    expect(last("update_task")?.token).toBe("alice");
+    await writer.update("shared", { title: "x" });
+    expect(last("update_task")?.token).toBe("main");
+
+    await view.addNote("private", { author: monday, text: "hi" });
+    expect(last("add_task_note")).toMatchObject({
+      token: "alice",
+      args: { authorAgentId: "main" },
+    });
+    await view.addNote("shared", { author: monday, text: "hi" });
+    expect(last("add_task_note")?.token).toBe("main");
+    expect(last("add_task_note")?.args).not.toHaveProperty("authorAgentId");
+
+    const input = {
+      title: "New",
+      status: "todo",
+      priority: "medium",
+      ownerPerson: "alice",
+      tags: [],
+      links: [],
+      createdBy: monday,
+    } as const;
+    const made = await view.create({ ...input, tags: [], links: [], projectId: "home" });
+    expect(made.todo).toMatchObject({ projectId: "home", personal: true });
+    expect(last("create_task")?.token).toBe("alice");
+    expect(last("create_task")?.args).not.toHaveProperty("requestedById");
+    await view.create({ ...input, tags: [], links: [], projectId: "site" });
+    expect(last("create_task")).toMatchObject({
+      token: "main",
+      args: { requestedById: "u-alice" },
+    });
+  });
+
+  it("refuses to move a task across the personal line before it changes anything", async () => {
+    const { provider, calls } = fakeShohin();
+    const writer = provider.forPersonal({ person: "alice", agentId: "main" })!.forAuthor(monday);
+    const refused = { code: "invalid-input", message: /personal and a shared project/ };
+    const cross = [
+      ["shared", "home"],
+      ["private", "site"],
+      ["private", ""],
+    ] as const;
+    for (const [id, projectId] of cross) {
+      const error = await writer.update(id, { title: "x", projectId }).catch((e: unknown) => e);
+      expect(error).toMatchObject({ code: refused.code });
+      expect(String(error)).toMatch(refused.message);
+    }
+    expect(calls.some((entry) => /update|move|transition/.test(entry.tool))).toBe(false);
+  });
+
+  it("refuses a personalAgents value that is not a list of agent ids", () => {
+    const parse = (personalAgents: unknown) =>
+      parseTodosShohinConfig({
+        baseUrl: "https://shohin.test",
+        service: { email: "svc@example.test", tokenEnv: "A" },
+        people: { alice: { email: "a@example.test", tokenEnv: "B", personalAgents } },
+      });
+    expect(() => parse("main")).toThrow(/personalAgents/);
+    expect(() => parse(["main", ""])).toThrow(/personalAgents/);
+    expect(parse([" main "]).people.alice?.personalAgents).toEqual(["main"]);
+  });
+});
