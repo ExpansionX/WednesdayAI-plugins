@@ -2,6 +2,7 @@ import { connect, type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Engine, TranscribeRequest } from "./engine.ts";
 import { createSttServer, type ServiceState } from "./server.ts";
+import { fakeVoicePrint } from "./test-voices.ts";
 import { pcm16Wav } from "./test-wav.ts";
 
 const TOKEN = "test-token";
@@ -13,6 +14,7 @@ async function start(state: ServiceState) {
     token: TOKEN,
     modelId: "parakeet-tdt-0.6b-v3",
     state: () => state,
+    voicePrint: async () => fakeVoicePrint(),
     log: () => {},
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -33,6 +35,7 @@ function fakeEngine(calls: TranscribeRequest[]): Engine {
   return {
     sampleRate: 16_000,
     backend: "cpu",
+    transcribeWords: async () => ({ text: "", words: [] }),
     transcribe: async (req) => {
       calls.push(req);
       return "hello Kubernetes";

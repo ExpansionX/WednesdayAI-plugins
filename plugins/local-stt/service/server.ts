@@ -5,6 +5,7 @@ import { WebSocketServer } from "ws";
 import { decodeAudio, UnsupportedAudioError } from "./audio.ts";
 import type { Engine, Vad } from "./engine.ts";
 import { realtimeParams, RealtimeStream } from "./realtime.ts";
+import { enrolVoice, VoiceEnrolError, type VoicePrint } from "./voiceprint.ts";
 
 /** OpenAI's own upload limit; a dictation take is far smaller. */
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -40,6 +41,8 @@ export type ServerOptions = {
   token: string;
   modelId: string;
   state: () => ServiceState;
+  /** Loads the voice model on first use; most installs never tell speakers apart. */
+  voicePrint: () => Promise<VoicePrint>;
   log: (line: string) => void;
 };
 
@@ -72,16 +75,17 @@ export function vocabularyFromForm(form: FormData): string[] {
     .slice(0, 200);
 }
 
-async function transcription(
+/** The upload's form and its audio as mono samples, or null once an error has been answered. */
+async function readUpload(
   req: IncomingMessage,
   res: ServerResponse,
-  engine: Engine,
-): Promise<void> {
+  sampleRate: number,
+): Promise<{ form: FormData; samples: Float32Array } | null> {
   // Read at most the limit before parsing, whatever Content-Length says (or a chunked upload omits).
   const body = await readLimited(req, MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES);
   if (!body) {
     sendError(res, 413, "Audio is larger than 25 MB");
-    return;
+    return null;
   }
   const request = new Request("http://local/", {
     method: "POST",
@@ -93,30 +97,42 @@ async function transcription(
     form = await request.formData();
   } catch {
     sendError(res, 400, "Expected multipart/form-data with a file field");
-    return;
+    return null;
   }
   const file = form.get("file");
   if (!(file instanceof Blob)) {
     sendError(res, 400, "Missing file field");
-    return;
+    return null;
   }
   if (file.size > MAX_UPLOAD_BYTES) {
     sendError(res, 413, "Audio is larger than 25 MB");
-    return;
+    return null;
   }
-  const language = form.get("language");
-  let pcm;
   try {
-    pcm = await decodeAudio(new Uint8Array(await file.arrayBuffer()), engine.sampleRate);
+    const pcm = await decodeAudio(new Uint8Array(await file.arrayBuffer()), sampleRate);
+    return { form, samples: pcm.samples };
   } catch (err) {
     if (err instanceof UnsupportedAudioError) {
       sendError(res, 415, err.message);
-      return;
+      return null;
     }
     throw err;
   }
+}
+
+async function transcription(
+  req: IncomingMessage,
+  res: ServerResponse,
+  engine: Engine,
+): Promise<void> {
+  const upload = await readUpload(req, res, engine.sampleRate);
+  if (!upload) {
+    return;
+  }
+  const { form, samples } = upload;
+  const language = form.get("language");
   const text = await engine.transcribe({
-    samples: pcm.samples,
+    samples,
     ...(typeof language === "string" && language.trim() ? { language: language.trim() } : {}),
     vocabulary: vocabularyFromForm(form),
   });
@@ -125,6 +141,27 @@ async function transcription(
     return;
   }
   send(res, 200, { text });
+}
+
+/** Makes the numbers a voice is known by. Neither they nor the recording are kept here. */
+async function voiceEnrolment(
+  req: IncomingMessage,
+  res: ServerResponse,
+  vad: Vad,
+  loadPrint: () => Promise<VoicePrint>,
+): Promise<void> {
+  const upload = await readUpload(req, res, 16_000);
+  if (!upload) {
+    return;
+  }
+  try {
+    send(res, 200, await enrolVoice([upload.samples], vad, await loadPrint()));
+  } catch (err) {
+    if (!(err instanceof VoiceEnrolError)) {
+      throw err;
+    }
+    send(res, 422, { error: { message: err.message, code: err.code } });
+  }
 }
 
 function refuseUpgrade(socket: Duplex, status: number, message: string): void {
@@ -159,7 +196,7 @@ export function createSttServer(opts: ServerOptions): Server {
       sendError(res, 401, "Missing or wrong bearer token");
       return;
     }
-    if (req.method === "POST" && path === "/v1/audio/transcriptions") {
+    if (req.method === "POST" && (path === "/v1/audio/transcriptions" || path === "/v1/voices")) {
       if (state.status !== "ready") {
         sendError(
           res,
@@ -169,12 +206,16 @@ export function createSttServer(opts: ServerOptions): Server {
         return;
       }
       const started = Date.now();
-      transcription(req, res, state.engine).then(
-        () => opts.log(`transcribed in ${Date.now() - started} ms`),
+      const [what, work] =
+        path === "/v1/voices"
+          ? ["Voice enrolment", voiceEnrolment(req, res, state.vad, opts.voicePrint)]
+          : ["Transcription", transcription(req, res, state.engine)];
+      work.then(
+        () => opts.log(`${what} took ${Date.now() - started} ms`),
         (err: unknown) => {
-          opts.log(`transcription failed: ${String(err)}`);
+          opts.log(`${what} failed: ${String(err)}`);
           if (!res.headersSent) {
-            sendError(res, 500, "Transcription failed");
+            sendError(res, 500, `${what} failed`);
           }
         },
       );
@@ -211,6 +252,7 @@ export function createSttServer(opts: ServerOptions): Server {
         state.vad,
         realtimeParams(url),
         opts.log,
+        opts.voicePrint,
       );
       ws.on("message", (data, isBinary) => {
         if (isBinary) {
@@ -223,12 +265,11 @@ export function createSttServer(opts: ServerOptions): Server {
         } catch {
           // Not JSON: ignored, like any unknown control message.
         }
-        if (
-          typeof message === "object" &&
-          message !== null &&
-          (message as { type?: unknown }).type === "commit"
-        ) {
+        const type = (message as { type?: unknown } | null | undefined)?.type;
+        if (type === "commit") {
           stream.commit();
+        } else if (type === "voices") {
+          stream.recognise(message);
         }
       });
       ws.on("close", () => stream.close());

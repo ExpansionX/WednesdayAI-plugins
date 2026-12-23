@@ -60,6 +60,17 @@ export const SILERO_VAD = huggingFace(
   "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
 );
 
+/** WeSpeaker's CAM++, trained on VoxCeleb (CC BY 4.0): tells one voice from another. */
+export const VOICE_MODEL: SpeechModel = {
+  id: "wespeaker-campplus-voxceleb",
+  label: "CAM++ voice model",
+  // The release tag is spelled this way upstream.
+  url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx",
+  file: "wespeaker_en_voxceleb_CAM++.onnx",
+  sizeBytes: 29_281_675,
+  sha256: "00eddc01af58afef93d870df1138e41711619b4b7c1c505b48106ee003daa833",
+};
+
 export const DEFAULT_MODEL_ID = "parakeet-tdt-0.6b-v3";
 
 export function findModel(id: string): SpeechModel {

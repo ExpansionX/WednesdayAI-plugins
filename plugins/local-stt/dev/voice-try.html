@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <title>Voice try-out</title>
+  <style>
+    body {
+      font:
+        18px/1.5 system-ui,
+        sans-serif;
+      max-width: 640px;
+      margin: 40px auto;
+      padding: 0 20px;
+      color: #1d2433;
+      background: #fbfaf7;
+    }
+    h1 {
+      font-size: 26px;
+      margin: 0 0 4px;
+    }
+    h2 {
+      font-size: 19px;
+      margin: 32px 0 8px;
+    }
+    p {
+      margin: 0 0 12px;
+    }
+    .read {
+      background: #fff;
+      border: 1px solid #ddd8cc;
+      border-radius: 12px;
+      padding: 16px 20px;
+    }
+    button {
+      font: inherit;
+      padding: 10px 18px;
+      border: 0;
+      border-radius: 10px;
+      background: #2b5bd7;
+      color: #fff;
+      cursor: pointer;
+    }
+    button:disabled {
+      background: #b9c0d0;
+      cursor: default;
+    }
+    input {
+      font: inherit;
+      padding: 8px 12px;
+      border: 1px solid #c9c4b8;
+      border-radius: 10px;
+      width: 10em;
+    }
+    #status,
+    #hint {
+      color: #5b6375;
+      min-height: 1.5em;
+    }
+    ol {
+      list-style: none;
+      padding: 0;
+    }
+    li {
+      display: flex;
+      gap: 12px;
+      align-items: baseline;
+      padding: 8px 12px;
+      margin: 6px 0;
+      background: #fff;
+      border: 1px solid #ddd8cc;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    li b {
+      flex: 0 0 8.5em;
+    }
+    li.known b {
+      color: #2b5bd7;
+    }
+    li.other b {
+      color: #b4490f;
+    }
+    li.unsure b {
+      color: #6d7280;
+    }
+    li.wrong {
+      background: #fdeceb;
+      border-color: #dc8f88;
+    }
+    li.wrong span {
+      text-decoration: line-through;
+    }
+  </style>
+  <h1>Voice try-out</h1>
+  <p id="status">Getting the speech models ready. The first time takes a few minutes.</p>
+
+  <h2>1. Save a grown-up's voice</h2>
+  <p>Only the grown-up speaks here. Read this aloud at your normal pace, then press Stop.</p>
+  <div class="read">
+    Once there was a small brown dog who loved the beach more than anywhere else in the world. Every
+    morning he ran down the sandy path, jumped over the driftwood, and barked at the waves until
+    they rolled away. One day he found a shiny green bottle with a letter inside. "What do you think
+    it says?" asked the seagull. The dog wagged his tail. "I think it says, come and play," he said,
+    and off they went together.
+  </div>
+  <p style="margin-top: 14px">
+    <input id="name" value="Dad" aria-label="Name" />
+    <button id="read" disabled>Start reading</button>
+  </p>
+  <p id="hint"></p>
+
+  <h2>2. Talk together</h2>
+  <p>
+    Chat as you normally would. Click any line that has the wrong person. Pause for a second and the
+    lines appear.
+  </p>
+  <p><button id="talk" disabled>Start listening</button> <span id="tally"></span></p>
+  <ol id="lines"></ol>
+  <p>Nothing you say here is recorded or leaves this computer.</p>
+
+  <script type="module">
+    const $ = (id) => document.getElementById(id);
+    const worklet = `registerProcessor("pcm", class extends AudioWorkletProcessor {
+    constructor() { super(); this.held = []; }
+    process([[input]]) {
+      if (input) {
+        for (const s of input) this.held.push(Math.max(-1, Math.min(1, s)) * 32767);
+        if (this.held.length >= 1600) { const out = Int16Array.from(this.held); this.held = []; this.port.postMessage(out.buffer, [out.buffer]); }
+      }
+      return true;
+    }
+  });`;
+    async function microphone(onAudio) {
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      const ctx = new AudioContext({ sampleRate: 16000 });
+      await ctx.audioWorklet.addModule(
+        URL.createObjectURL(new Blob([worklet], { type: "text/javascript" })),
+      );
+      const node = new AudioWorkletNode(ctx, "pcm");
+      node.port.onmessage = (e) => onAudio(e.data);
+      ctx.createMediaStreamSource(media).connect(node);
+      return () => {
+        media.getTracks().forEach((t) => t.stop());
+        ctx.close();
+      };
+    }
+
+    const saved = (voices) => {
+      $("hint").textContent =
+        `Saved until you stop the try-out: ${voices.join(", ")}. You can add another grown-up.`;
+      $("talk").disabled = false;
+    };
+
+    const waiting = setInterval(async () => {
+      const { ready, voices } = await fetch("/ready")
+        .then((r) => r.json())
+        .catch(() => ({}));
+      if (!ready) return;
+      clearInterval(waiting);
+      $("status").textContent = "Ready.";
+      $("read").disabled = false;
+      if (voices.length > 0) saved(voices);
+    }, 1500);
+
+    const problems = {
+      too_short: "That was a bit short. Please read the whole passage.",
+      more_than_one_voice:
+        "I heard a second voice. Please try again with only the grown-up speaking.",
+      failed: "That didn't work. The reason is in the Terminal window.",
+    };
+    let stopReading;
+    let heard = [];
+    $("read").onclick = async () => {
+      if (!stopReading) {
+        heard = [];
+        try {
+          stopReading = await microphone((audio) => heard.push(audio));
+        } catch {
+          $("hint").textContent = "The browser needs permission to use the microphone.";
+          return;
+        }
+        $("read").textContent = "Stop";
+        $("hint").textContent = "Listening…";
+        return;
+      }
+      stopReading();
+      stopReading = undefined;
+      $("read").textContent = "Start reading";
+      $("hint").textContent = "Saving…";
+      const res = await fetch(`/voice?name=${encodeURIComponent($("name").value)}`, {
+        method: "POST",
+        body: new Blob(heard),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        $("hint").textContent = problems[body.code] ?? problems.failed;
+        return;
+      }
+      saved(body.voices);
+    };
+
+    const tally = () => {
+      const all = document.querySelectorAll("li").length;
+      const wrong = document.querySelectorAll("li.wrong").length;
+      $("tally").textContent = all ? `${all} lines, ${wrong} wrong` : "";
+    };
+    const labels = { other: "Someone else", unsure: "Not sure" };
+    let stopTalking;
+    $("talk").onclick = async () => {
+      if (stopTalking) {
+        stopTalking();
+        return;
+      }
+      const ws = new WebSocket(`ws://${location.host}/live`);
+      let stopMic;
+      stopTalking = () => {
+        stopMic?.();
+        ws.close();
+        stopTalking = undefined;
+        $("talk").textContent = "Start listening";
+      };
+      ws.onclose = () => stopTalking?.();
+      ws.onmessage = (e) => {
+        const message = JSON.parse(e.data);
+        for (const line of message.lines ?? []) {
+          const li = document.createElement("li");
+          li.className = line.match;
+          const who = document.createElement("b");
+          who.textContent = line.voiceId ?? labels[line.match];
+          const text = document.createElement("span");
+          text.textContent = line.text;
+          li.append(who, text);
+          li.onclick = () => {
+            li.classList.toggle("wrong");
+            tally();
+          };
+          $("lines").prepend(li);
+        }
+        tally();
+      };
+      $("talk").textContent = "Stop listening";
+      try {
+        stopMic = await microphone((audio) => ws.readyState === 1 && ws.send(audio));
+      } catch {
+        stopTalking();
+        $("tally").textContent = "The browser needs permission to use the microphone.";
+      }
+    };
+  </script>
+</html>

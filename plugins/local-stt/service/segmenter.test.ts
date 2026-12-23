@@ -19,6 +19,9 @@ describe("PauseSegmenter", () => {
     expect(events.map((e) => e.kind)).toEqual(["speech-start", "phrase"]);
     const phrase = events[1] as Extract<SegmentEvent, { kind: "phrase" }>;
     expect(phrase.pause).toBe(true);
+    expect(phrase.speech.length * FRAME).toBe(phrase.samples.length);
+    expect(phrase.speech.indexOf(true)).toBe(5);
+    expect(phrase.speech.lastIndexOf(true)).toBe(24);
     // Preroll (5 frames held) + speech (20) + a little of the pause, not all of it.
     expect(phrase.samples.length).toBeGreaterThanOrEqual(25 * FRAME);
     expect(phrase.samples.length).toBeLessThan(45 * FRAME);

@@ -2,19 +2,20 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Engine } from "../service/engine.ts";
 import { createSttServer } from "../service/server.ts";
+import { fakeVoicePrint } from "../service/test-voices.ts";
 import { pcm16Wav } from "../service/test-wav.ts";
 import { createLocalSttProvider } from "./provider.ts";
 
 let close: (() => void) | undefined;
 afterEach(() => close?.());
 
-async function service(engine: Engine) {
+async function service(engine: Omit<Engine, "transcribeWords">) {
   const server = createSttServer({
     token: "tok",
     modelId: "parakeet-tdt-0.6b-v3",
     state: () => ({
       status: "ready",
-      engine,
+      engine: { ...engine, transcribeWords: async () => ({ text: "", words: [] }) },
       vad: {
         frameSamples: 512,
         open: () => ({
@@ -24,6 +25,7 @@ async function service(engine: Engine) {
         }),
       },
     }),
+    voicePrint: async () => fakeVoicePrint(),
     log: () => {},
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

@@ -17,8 +17,9 @@ export type SegmentEvent =
   /**
    * `pause`: the speaker stopped (an end of turn). Otherwise the phrase hit the decode bound or input
    * ended. A pause right after a decode-bound cut ends the turn with no new audio: `samples` is empty.
+   * `speech` says for each VAD frame of `samples` whether someone was speaking.
    */
-  | { kind: "phrase"; samples: Float32Array; pause: boolean };
+  | { kind: "phrase"; samples: Float32Array; speech: boolean[]; pause: boolean };
 
 export type SegmenterOptions = {
   sampleRate: number;
@@ -45,6 +46,8 @@ export class PauseSegmenter {
   private unscored: Float32Array = new Float32Array(0);
   private preroll: Float32Array[] = [];
   private phrase: Float32Array[] = [];
+  /** One entry per frame of `phrase`. */
+  private speech: boolean[] = [];
   private inSpeech = false;
   private speechFrames = 0;
   private silentFrames = 0;
@@ -88,9 +91,11 @@ export class PauseSegmenter {
         this.speechFrames = 0;
         this.silentFrames = 0;
         this.phrase = this.preroll;
+        this.speech = this.preroll.map(() => false);
         this.preroll = [];
       }
       this.phrase.push(frame);
+      this.speech.push(p >= SPEECH_PROBABILITY);
       if (p >= SPEECH_PROBABILITY) {
         this.speechFrames += 1;
         if (this.speechFrames === this.minSpeechFrames) {
@@ -103,8 +108,14 @@ export class PauseSegmenter {
       } else if (this.phrase.length >= this.maxPhraseFrames) {
         if (this.speechFrames >= this.minSpeechFrames) {
           // Still speaking: decode what there is and carry on in the same utterance.
-          events.push({ kind: "phrase", samples: concat(this.phrase), pause: false });
+          events.push({
+            kind: "phrase",
+            samples: concat(this.phrase),
+            speech: this.speech,
+            pause: false,
+          });
           this.phrase = [];
+          this.speech = [];
         } else {
           // 20 s of not-quite-speech (a hum near the threshold) is noise, not a phrase.
           this.reset();
@@ -128,19 +139,19 @@ export class PauseSegmenter {
     // Trailing pause frames carry no speech; keep a little of it as the model's end context.
     // After a decode-bound cut the phrase can be all pause, so nothing is left to decode.
     const held = pause ? this.phrase.length - this.pauseFrames : this.phrase.length;
-    const samples =
-      held > 0
-        ? concat(this.phrase.slice(0, held + (pause ? this.prerollFrames : 0)))
-        : new Float32Array(0);
+    const frames = held > 0 ? held + (pause ? this.prerollFrames : 0) : 0;
+    const samples = concat(this.phrase.slice(0, frames));
+    const speech = this.speech.slice(0, frames);
     this.reset();
     if (!real || (!pause && samples.length === 0)) {
       return [];
     }
-    return [{ kind: "phrase", samples, pause }];
+    return [{ kind: "phrase", samples, speech, pause }];
   }
 
   private reset(): void {
     this.phrase = [];
+    this.speech = [];
     this.inSpeech = false;
     this.speechFrames = 0;
     this.silentFrames = 0;
