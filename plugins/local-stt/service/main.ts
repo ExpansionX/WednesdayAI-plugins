@@ -4,9 +4,10 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { loadEngine, loadVad } from "./engine.ts";
-import { DEFAULT_MODEL_ID, ensureModel, findModel, SILERO_VAD } from "./models.ts";
+import { DEFAULT_MODEL_ID, ensureModel, findModel, SILERO_VAD, VOICE_MODEL } from "./models.ts";
 import { createSttServer, stopSttServer, type ServiceState } from "./server.ts";
 import { sttPaths } from "./paths.ts";
+import { loadVoicePrint, type VoicePrint } from "./voiceprint.ts";
 
 const { values } = parseArgs({
   options: {
@@ -25,8 +26,20 @@ if (!token) {
   throw new Error(`Empty token file ${paths.tokenFile}; run \`wednesdayai stt install\``);
 }
 
+let loadedPrint: Promise<VoicePrint> | undefined;
+function voicePrint(): Promise<VoicePrint> {
+  loadedPrint ??= ensureModel(VOICE_MODEL, paths.modelsDir, log)
+    .then((path) => loadVoicePrint(path, VOICE_MODEL.id))
+    .catch((err: unknown) => {
+      // The next use tries again (a cut download).
+      loadedPrint = undefined;
+      throw err;
+    });
+  return loadedPrint;
+}
+
 let state: ServiceState = { status: "loading" };
-const server = createSttServer({ token, modelId: model.id, state: () => state, log });
+const server = createSttServer({ token, modelId: model.id, state: () => state, voicePrint, log });
 server.listen(Number(values.port), values.host, () =>
   log(`listening on http://${values.host}:${values.port}`),
 );

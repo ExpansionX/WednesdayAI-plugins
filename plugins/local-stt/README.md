@@ -76,6 +76,25 @@ then uses `wss://`. Do not bind it to a LAN address over plain HTTP.
   optional `language`, `response_format=text`), bearer token required. Repeat a `vocabulary`
   field for each name or term to spell exactly. WAV is decoded directly; other formats
   (ogg, webm, mp3, m4a) need `ffmpeg` in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`.
+- `WS /v1/realtime`: live transcription (`service/realtime.ts` documents the messages).
+- `POST /v1/voices`: a multipart `file` of one person reading aloud, 15 seconds of speech or more.
+  Returns `{ model, embedding, speechSeconds }`, the numbers their voice is known by. HTTP 422 with
+  `code: "too_short"` or `"more_than_one_voice"` asks for another recording.
+
+## Who is speaking
+
+A live session can name the speaker of each line. The client sends the voices it knows
+(from `/v1/voices`) as a `voices` message before any audio, and each finished turn then carries
+`segments`: the words, and `known` (with the voice's id), `other` or `unsure`.
+
+- Nothing is kept: the service forgets a recording once it has answered, and a session's voices
+  when it closes. Whoever calls it stores the numbers, and only the numbers.
+- The voice model (WeSpeaker CAM++, 29 MB, pinned by SHA-256) downloads on first use and runs on
+  one CPU thread. Sessions that send no voices never load it.
+- It is a hint, not a sign-in. On one-word lines about 9 in 100 of a known person's words are taken
+  for someone else's. Two people closer together than 0.3 seconds, or talking over each other,
+  land in one line.
+- If the voice model can't load, every word still arrives, marked `unsure`.
 
 ## Not yet
 

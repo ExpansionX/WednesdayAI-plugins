@@ -1,9 +1,14 @@
 import type { Engine, Vad, VadStream } from "./engine.ts";
 import { PauseSegmenter, type SegmentEvent } from "./segmenter.ts";
+import { joinSameVoice, splitByVoice, type VoiceSegment } from "./speakers.ts";
+import type { KnownVoice, VoicePrint } from "./voiceprint.ts";
 
 /**
  * Live transcription over one WebSocket. The client sends PCM16 mono 16 kHz as binary frames and
- * `{"type":"commit"}` to finish. The service answers with JSON:
+ * `{"type":"commit"}` to finish. `{"type":"voices","voices":[{id, model, embedding}]}`, sent before
+ * any audio, asks who said what: `transcript` and `end_of_turn` then also carry `segments`, the
+ * turn's lines in order, each `{text, match: "known"|"other"|"unsure", voiceId?}`. The service
+ * keeps none of it past the connection. The service answers with JSON:
  * - `speech_start`: the speaker started (VAD).
  * - `partial` `{text}`: the text so far in this turn (manual mode: the whole take).
  * - `transcript` `{text}` then `end_of_turn` `{text}`: a finished turn. In `vad` mode at each
@@ -20,6 +25,25 @@ export type RealtimeParams = {
   language?: string;
   vocabulary: string[];
 };
+
+const MAX_VOICES = 20;
+
+/** The usable voices of a `voices` message; null when it is malformed. */
+export function knownVoices(message: unknown): KnownVoice[] | null {
+  const voices = (message as { voices?: unknown }).voices;
+  if (!Array.isArray(voices) || voices.length > MAX_VOICES) {
+    return null;
+  }
+  const valid = voices.every(
+    (voice: Partial<KnownVoice> | null) =>
+      typeof voice?.id === "string" &&
+      typeof voice.model === "string" &&
+      Array.isArray(voice.embedding) &&
+      voice.embedding.length > 0 &&
+      voice.embedding.every((value) => Number.isFinite(value)),
+  );
+  return valid ? (voices as KnownVoice[]) : null;
+}
 
 export type RealtimeSocket = {
   send(text: string): void;
@@ -62,12 +86,18 @@ export class RealtimeStream {
   /** Audio work (VAD, then decodes) runs strictly in arrival order. */
   private chain: Promise<void> = Promise.resolve();
   private turn: string[] = [];
+  private segments: VoiceSegment[] = [];
+  /** Set once the client asked who is speaking; `print` is null when the voice model won't load. */
+  private speakers: { voices: KnownVoice[]; print: VoicePrint | null } | undefined;
+  private heardAudio = false;
   private committed = false;
   private closed = false;
   private readonly socket: RealtimeSocket;
   private readonly engine: Engine;
   private readonly params: RealtimeParams;
   private readonly log: (line: string) => void;
+  private readonly loadPrint: () => Promise<VoicePrint>;
+  private readonly frameSamples: number;
 
   constructor(
     socket: RealtimeSocket,
@@ -75,11 +105,14 @@ export class RealtimeStream {
     vad: Vad,
     params: RealtimeParams,
     log: (line: string) => void,
+    loadPrint: () => Promise<VoicePrint>,
   ) {
     this.socket = socket;
     this.engine = engine;
     this.params = params;
     this.log = log;
+    this.loadPrint = loadPrint;
+    this.frameSamples = vad.frameSamples;
     this.vad = vad.open();
     this.segmenter = new PauseSegmenter({
       sampleRate: engine.sampleRate,
@@ -88,10 +121,46 @@ export class RealtimeStream {
     });
   }
 
+  /** Say who spoke, for the rest of this stream. */
+  recognise(message: unknown): void {
+    if (this.committed || this.closed) {
+      return;
+    }
+    const voices = knownVoices(message);
+    if (!voices || this.heardAudio) {
+      this.send({
+        type: "error",
+        message: voices ? "Send voices before any audio" : "Malformed voices message",
+      });
+      return;
+    }
+    const speakers: { voices: KnownVoice[]; print: VoicePrint | null } = {
+      voices: [],
+      print: null,
+    };
+    this.speakers = speakers;
+    this.enqueue(async () => {
+      try {
+        const print = await this.loadPrint();
+        speakers.print = print;
+        speakers.voices = voices.filter(
+          (voice) => voice.model === print.model && voice.embedding.length === print.dimension,
+        );
+        if (speakers.voices.length < voices.length) {
+          this.log("some voices were saved with another voice model and need saving again");
+        }
+      } catch (err) {
+        // The words matter more than whose they are: carry on, unsure of everyone.
+        this.log(`voice model failed to load: ${String(err)}`);
+      }
+    });
+  }
+
   audio(data: Buffer): void {
     if (this.committed || this.closed) {
       return;
     }
+    this.heardAudio = true;
     const samples = pcm16ToFloat(data);
     this.enqueue(async () => {
       this.segmenter.push(samples);
@@ -147,14 +216,7 @@ export class RealtimeStream {
         this.send({ type: "speech_start" });
         continue;
       }
-      const text =
-        event.samples.length === 0
-          ? ""
-          : await this.engine.transcribe({
-              samples: event.samples,
-              ...(this.params.language ? { language: this.params.language } : {}),
-              vocabulary: this.params.vocabulary,
-            });
+      const text = event.samples.length === 0 ? "" : await this.decode(event.samples, event.speech);
       if (text) {
         this.turn.push(text);
         this.send({ type: "partial", text: this.text() });
@@ -166,10 +228,46 @@ export class RealtimeStream {
   }
 
   private endTurn(): void {
-    const text = this.text();
+    const result = {
+      text: this.text(),
+      ...(this.speakers ? { segments: joinSameVoice(this.segments) } : {}),
+    };
     this.turn = [];
-    this.send({ type: "transcript", text });
-    this.send({ type: "end_of_turn", text });
+    this.segments = [];
+    this.send({ type: "transcript", ...result });
+    this.send({ type: "end_of_turn", ...result });
+  }
+
+  private async decode(samples: Float32Array, speech: boolean[]): Promise<string> {
+    const req = {
+      samples,
+      ...(this.params.language ? { language: this.params.language } : {}),
+      vocabulary: this.params.vocabulary,
+    };
+    if (!this.speakers) {
+      return this.engine.transcribe(req);
+    }
+    // The phrase is decoded whole and shared out by word times. Decoding each person's stretch on
+    // its own lost 15 of 96 short words that the whole phrase got right.
+    const heard = await this.engine.transcribeWords(req);
+    const { print, voices } = this.speakers;
+    try {
+      this.segments.push(
+        ...splitByVoice({
+          ...heard,
+          samples,
+          speech,
+          frameSamples: this.frameSamples,
+          sampleRate: this.engine.sampleRate,
+          voices,
+          print,
+        }),
+      );
+    } catch (err) {
+      this.log(`voice check failed: ${String(err)}`);
+      this.segments.push({ text: heard.text, match: "unsure" });
+    }
+    return heard.text;
   }
 
   private text(): string {

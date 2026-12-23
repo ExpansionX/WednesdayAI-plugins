@@ -1,13 +1,23 @@
 import { WebSocket } from "ws";
 import { DEFAULT_PORT, TOKEN_ENV } from "./cli.ts";
+import { DEFAULT_BASE_URL } from "./provider.ts";
 
 // WednesdayAI-core's streaming speech-to-text seam (src/talk/realtime-transcription-provider-types.ts,
 // ADR 0087/0088), spelled out because the published SDK's index does not export it yet.
-type Result = { text: string };
+export type KnownVoice = { id: string; model: string; embedding: readonly number[] };
+export type VoiceSegment = {
+  text: string;
+  /** `other`: none of the known voices. `unsure`: too close to call. */
+  match: "known" | "other" | "unsure";
+  voiceId?: string;
+};
+type Result = { text: string; segments?: VoiceSegment[] };
 export type SessionRequest = {
   providerConfig: Record<string, unknown>;
   locale?: string;
   vocabulary?: readonly string[];
+  /** Ask who said what, against these voices. Results then carry `segments`. */
+  voices?: readonly KnownVoice[];
   onPartial: (result: Result) => void;
   onTranscript: (result: Result) => void;
   onSpeechStart: () => void;
@@ -28,14 +38,80 @@ export type LocalRealtimeProvider = {
   defaultModel: string;
   isConfigured: (ctx: { providerConfig: Record<string, unknown> }) => boolean;
   createSession: (req: SessionRequest) => TranscriptionSession;
+  /** Makes the numbers one person's voice is known by, from a recording of them reading aloud. */
+  enrolVoice: (req: EnrolRequest) => Promise<EnrolledVoice>;
 };
+export type EnrolRequest = {
+  providerConfig: Record<string, unknown>;
+  audio: { buffer: Buffer; fileName: string; mime?: string };
+};
+export type EnrolledVoice = { model: string; embedding: number[]; speechSeconds: number };
+/** `too_short` and `more_than_one_voice` are for the reader to fix; anything else is a fault. */
+export class VoiceEnrolRefusedError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
 
 export const DEFAULT_REALTIME_URL = `ws://127.0.0.1:${DEFAULT_PORT}/v1/realtime`;
 // Dictate's last phrase decodes after stop; give it time, but never hang the take.
 const FINAL_TEXT_TIMEOUT_MS = 10_000;
 
+// Reading for a minute, plus a first download of the 29 MB voice model.
+const ENROL_TIMEOUT_MS = 120_000;
+
 function isSecretRef(value: unknown): boolean {
   return typeof value === "object" && value !== null && "source" in value && "id" in value;
+}
+
+function bearerToken(providerConfig: Record<string, unknown>, env: NodeJS.ProcessEnv): string {
+  const { apiKey } = providerConfig;
+  if (typeof apiKey === "string" && apiKey.trim()) {
+    return apiKey.trim();
+  }
+  if (isSecretRef(apiKey)) {
+    throw new Error("local-stt: apiKey is an unresolved secret reference; refusing to connect");
+  }
+  const fromEnv = env[TOKEN_ENV]?.trim();
+  if (!fromEnv) {
+    throw new Error(`local-stt: no token (set ${TOKEN_ENV} or talk.providers.local-stt.apiKey)`);
+  }
+  return fromEnv;
+}
+
+async function enrolVoice(req: EnrolRequest, env: NodeJS.ProcessEnv): Promise<EnrolledVoice> {
+  const token = bearerToken(req.providerConfig, env);
+  const { baseUrl } = req.providerConfig;
+  const base = typeof baseUrl === "string" && baseUrl.trim() ? baseUrl.trim() : DEFAULT_BASE_URL;
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([new Uint8Array(req.audio.buffer)], {
+      type: req.audio.mime ?? "application/octet-stream",
+    }),
+    req.audio.fileName,
+  );
+  const res = await fetch(`${base.replace(/\/+$/, "")}/voices`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+    body: form,
+    signal: AbortSignal.timeout(ENROL_TIMEOUT_MS),
+  });
+  if (res.ok) {
+    return (await res.json()) as EnrolledVoice;
+  }
+  const body = (await res.json().catch(() => null)) as {
+    error?: { message?: string; code?: string };
+  } | null;
+  const message = body?.error?.message ?? `HTTP ${res.status}`;
+  if (res.status === 422 && body?.error?.code) {
+    throw new VoiceEnrolRefusedError(body.error.code, message);
+  }
+  // A 404 is a service from before voices: `wednesdayai stt install` restarts it on this version.
+  throw new Error(`local-stt: could not save the voice (HTTP ${res.status}): ${message}`);
 }
 
 /** talk.providers.local-stt.baseUrl is the same `http://host:port/v1` as the batch provider's. */
@@ -85,26 +161,11 @@ export class LocalRealtimeSession implements TranscriptionSession {
     this.env = env;
   }
 
-  private token(): string {
-    const apiKey = this.req.providerConfig.apiKey;
-    if (typeof apiKey === "string" && apiKey.trim()) {
-      return apiKey.trim();
-    }
-    if (isSecretRef(apiKey)) {
-      throw new Error("local-stt: apiKey is an unresolved secret reference; refusing to connect");
-    }
-    const fromEnv = this.env[TOKEN_ENV]?.trim();
-    if (!fromEnv) {
-      throw new Error(`local-stt: no token (set ${TOKEN_ENV} or talk.providers.local-stt.apiKey)`);
-    }
-    return fromEnv;
-  }
-
   connect(): Promise<void> {
     return new Promise((resolve, reject) => {
       let token: string;
       try {
-        token = this.token();
+        token = bearerToken(this.req.providerConfig, this.env);
       } catch (err) {
         reject(err as Error);
         return;
@@ -115,6 +176,9 @@ export class LocalRealtimeSession implements TranscriptionSession {
       this.ws = ws;
       ws.on("open", () => {
         this.open = true;
+        if (this.req.voices) {
+          ws.send(JSON.stringify({ type: "voices", voices: this.req.voices }));
+        }
         resolve();
       });
       ws.on("unexpected-response", (_req, res) => {
@@ -181,13 +245,17 @@ export class LocalRealtimeSession implements TranscriptionSession {
   }
 
   private handle(raw: string): void {
-    let message: { type?: unknown; text?: unknown; message?: unknown };
+    let message: { type?: unknown; text?: unknown; message?: unknown; segments?: unknown };
     try {
       message = JSON.parse(raw) as typeof message;
     } catch {
       return;
     }
     const text = typeof message.text === "string" ? message.text : "";
+    const result: Result = {
+      text,
+      ...(Array.isArray(message.segments) ? { segments: message.segments as VoiceSegment[] } : {}),
+    };
     switch (message.type) {
       case "speech_start":
         this.req.onSpeechStart();
@@ -196,10 +264,10 @@ export class LocalRealtimeSession implements TranscriptionSession {
         this.req.onPartial({ text });
         break;
       case "transcript":
-        this.req.onTranscript({ text });
+        this.req.onTranscript(result);
         break;
       case "end_of_turn":
-        this.req.onEndOfTurn({ text });
+        this.req.onEndOfTurn(result);
         break;
       case "error":
         this.req.onError?.(
@@ -237,5 +305,6 @@ export function createLocalRealtimeProvider(
       );
     },
     createSession: (req) => new LocalRealtimeSession(req, env),
+    enrolVoice: (req) => enrolVoice(req, env),
   };
 }

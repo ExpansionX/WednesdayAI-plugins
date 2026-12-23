@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Engine, Vad } from "../service/engine.ts";
 import { WebSocket } from "ws";
 import { createSttServer, stopSttServer } from "../service/server.ts";
+import { fakeVoicePrint, tone } from "../service/test-voices.ts";
+import { pcm16Wav } from "../service/test-wav.ts";
+import type { VoicePrint } from "../service/voiceprint.ts";
 import { createLocalRealtimeProvider, realtimeUrl } from "./realtime-provider.ts";
 
 // A fake Silero: a frame is speech when it is loud. The real engine and VAD run in the Mac check.
@@ -36,6 +39,15 @@ const engine: Engine = {
   backend: "cpu",
   transcribe: async ({ samples }) =>
     `phrase ${++phraseCount} (${Math.round(samples.length / 1600) / 10}s)`,
+  // One word for each 0.1 s of sound, timed where it is.
+  transcribeWords: async ({ samples }) => {
+    const words = [];
+    for (let i = 0; i + 1600 <= samples.length; i += 1600) {
+      const level = Math.round(Math.max(...samples.subarray(i, i + 1600)) * 10);
+      if (level > 0) words.push({ text: `w${level}`, startMs: i / 16, endMs: i / 16 + 100 });
+    }
+    return { text: words.map((w) => w.text).join(" "), words };
+  },
 };
 
 let close: (() => void) | undefined;
@@ -44,11 +56,15 @@ afterEach(() => {
   phraseCount = 0;
 });
 
-async function service(onUpgrade?: (url: URL) => void) {
+async function service(
+  onUpgrade?: (url: URL) => void,
+  voicePrint: () => Promise<VoicePrint> = async () => fakeVoicePrint(),
+) {
   const server = createSttServer({
     token: "tok",
     modelId: "parakeet-tdt-0.6b-v3",
     state: () => ({ status: "ready", engine, vad: fakeVad }),
+    voicePrint,
     log: () => {},
   });
   server.on("upgrade", (req) => onUpgrade?.(new URL(req.url!, "http://localhost")));
@@ -239,6 +255,7 @@ describe("local-stt realtime provider against the real service", () => {
       token: "tok",
       modelId: "parakeet-tdt-0.6b-v3",
       state: () => ({ status: "ready", engine, vad: fakeVad }),
+      voicePrint: async () => fakeVoicePrint(),
       log: () => {},
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -254,5 +271,154 @@ describe("local-stt realtime provider against the real service", () => {
     const closed = new Promise((resolve) => ws.on("close", resolve));
     await new Promise<void>((resolve) => stopSttServer(server, resolve));
     await closed;
+  });
+});
+
+describe("telling voices apart against the real service", () => {
+  // Loudness stands in for the voice: 0.1 is Dad, 0.4 someone else, 0.2 hard to tell.
+  const dad = { id: "dad", model: "test", embedding: [1, 0] };
+
+  async function hear(
+    chunks: Buffer[],
+    voices: { id: string; model: string; embedding: number[] }[] | undefined,
+    voicePrint?: () => Promise<VoicePrint>,
+  ) {
+    const baseUrl = await service(undefined, voicePrint);
+    const turns: {
+      text: string;
+      segments?: { text: string; match: string; voiceId?: string }[];
+    }[] = [];
+    const errors: string[] = [];
+    const session = createLocalRealtimeProvider({}).createSession({
+      providerConfig: { baseUrl, apiKey: "tok", commitStrategy: "vad", endOfTurnSilenceMs: 4000 },
+      ...(voices ? { voices } : {}),
+      ...recorder().callbacks,
+      onEndOfTurn: (r) => turns.push(r),
+      onError: (e) => errors.push(e.message),
+    });
+    await session.connect();
+    for (const chunk of [...chunks, pcm(4.3, 0)]) session.sendAudio(chunk);
+    await until(() => turns.length > 0);
+    session.close();
+    expect(errors).toEqual([]);
+    expect(turns).toHaveLength(1);
+    return turns[0]!;
+  }
+
+  it("gives each person's line its own voice when two talk in one turn", async () => {
+    const turn = await hear(
+      [pcm(2, 0.1), pcm(0.5, 0), pcm(0.6, 0.4), pcm(0.5, 0), pcm(1, 0.2)],
+      [dad],
+    );
+    expect(turn.segments?.map(({ match, voiceId }) => [match, voiceId])).toEqual([
+      ["known", "dad"],
+      ["other", undefined],
+      ["unsure", undefined],
+    ]);
+    expect(turn.segments?.map((s) => s.text).join(" ")).toBe(turn.text);
+  });
+
+  it("joins one person's lines across their own short gaps", async () => {
+    const turn = await hear([pcm(1, 0.1), pcm(0.5, 0), pcm(1, 0.1)], [dad]);
+    expect(turn.segments).toHaveLength(1);
+    expect(turn.segments?.[0]?.text).toBe(turn.text);
+  });
+
+  it("changes nothing for a session that didn't ask", async () => {
+    let loaded = false;
+    const turn = await hear([pcm(1, 0.1), pcm(0.5, 0), pcm(1, 0.4)], undefined, async () => {
+      loaded = true;
+      return fakeVoicePrint();
+    });
+    expect(turn).toEqual({ text: expect.stringMatching(/^phrase 1 \(\S+s\)$/) });
+    expect(loaded).toBe(false);
+  });
+
+  it("still hears every word, unsure of everyone, when the voice model won't load", async () => {
+    const turn = await hear([pcm(1, 0.1), pcm(0.5, 0), pcm(1, 0.4)], [dad], async () => {
+      throw new Error("download failed");
+    });
+    expect(turn.text).toMatch(/^w1 .* w4$/);
+    expect(turn.segments?.map((s) => s.match)).toEqual(["unsure", "unsure"]);
+  });
+
+  it("still hears every word when the voice model fails on a line", async () => {
+    const turn = await hear([pcm(1, 0.1)], [dad], async () => ({
+      ...fakeVoicePrint(),
+      embed: () => {
+        throw new Error("native failure");
+      },
+    }));
+    expect(turn.segments).toEqual([{ text: turn.text, match: "unsure" }]);
+    expect(turn.text).toMatch(/^w1 /);
+  });
+
+  it("never matches a voice saved with another voice model", async () => {
+    const turn = await hear([pcm(1, 0.1)], [{ ...dad, model: "older" }]);
+    expect(turn.segments?.map((s) => s.match)).toEqual(["unsure"]);
+  });
+
+  const reading = (...levels: number[]) => ({
+    buffer: Buffer.from(
+      pcm16Wav(
+        levels.flatMap((level) => [...tone(4, level), ...tone(0.8, 0)]),
+        16_000,
+      ),
+    ),
+    fileName: "voice.wav",
+    mime: "audio/wav",
+  });
+
+  it("enrols a voice that a live session then recognises", async () => {
+    const baseUrl = await service();
+    const provider = createLocalRealtimeProvider({});
+    const voice = await provider.enrolVoice({
+      providerConfig: { baseUrl, apiKey: "tok" },
+      audio: reading(0.1, 0.1, 0.1, 0.1),
+    });
+    close?.();
+    const turn = await hear([pcm(1, 0.1)], [{ id: "dad", ...voice }]);
+    expect(turn.segments?.[0]).toMatchObject({ match: "known", voiceId: "dad" });
+  });
+
+  it.each([
+    { name: "too little speech", levels: [0.1], code: "too_short" },
+    { name: "a second voice", levels: [0.1, 0.1, 0.1, 0.1, 0.4], code: "more_than_one_voice" },
+  ])("refuses to enrol $name, saying which", async ({ levels, code }) => {
+    const baseUrl = await service();
+    const enrol = createLocalRealtimeProvider({}).enrolVoice({
+      providerConfig: { baseUrl, apiKey: "tok" },
+      audio: reading(...levels),
+    });
+    await expect(enrol).rejects.toMatchObject({ code });
+  });
+
+  it("refuses to enrol without the token", async () => {
+    const baseUrl = await service();
+    const enrol = createLocalRealtimeProvider({}).enrolVoice({
+      providerConfig: { baseUrl, apiKey: "nope" },
+      audio: reading(0.1),
+    });
+    await expect(enrol).rejects.toThrow(/HTTP 401/);
+  });
+
+  it("answers a malformed or late voices message with an error, and keeps listening", async () => {
+    const baseUrl = await service();
+    const ws = new WebSocket(`${baseUrl.replace("http", "ws")}/realtime?mode=vad`, {
+      headers: { authorization: "Bearer tok" },
+    });
+    const messages: { type: string; message?: string }[] = [];
+    ws.on("message", (data) => messages.push(JSON.parse(String(data))));
+    await new Promise((resolve) => ws.on("open", resolve));
+    ws.send(JSON.stringify({ type: "voices", voices: [{ id: "dad", model: "test" }] }));
+    ws.send(pcm(0.1, 0));
+    ws.send(JSON.stringify({ type: "voices", voices: [dad] }));
+    await until(() => messages.length === 2);
+    expect(messages.map((m) => m.message)).toEqual([
+      "Malformed voices message",
+      "Send voices before any audio",
+    ]);
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    ws.close();
   });
 });

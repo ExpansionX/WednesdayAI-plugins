@@ -14,7 +14,8 @@
     "README.md",
     "src",
     "service",
-    "!**/*.test.ts"
+    "!**/*.test.ts",
+    "!service/test-*.ts"
   ],
   "type": "module",
   "publishConfig": {
@@ -24,6 +25,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "sherpa-onnx-node": "2.0.4",
     "transcribe-cpp": "0.4.1",
     "ws": "8.23.2"
   },

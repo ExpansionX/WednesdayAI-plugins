@@ -9,10 +9,14 @@ export type TranscribeRequest = {
   vocabulary?: readonly string[];
 };
 
+export type TimedWord = { text: string; startMs: number; endMs: number };
+
 export type Engine = {
   readonly sampleRate: number;
   readonly backend: string;
   transcribe(req: TranscribeRequest): Promise<string>;
+  /** The same text, with when each word was said. */
+  transcribeWords(req: TranscribeRequest): Promise<{ text: string; words: TimedWord[] }>;
 };
 
 // Orca's 2026-11 benchmark: past ~8 threads decode slowed under load; half the logical CPUs
@@ -28,21 +32,28 @@ export function createEngine(model: TranscribeModel): Engine {
   const takesVocabulary = model.supports("vocabulary");
   const session = model.createSession({ nThreads: decodeThreads() });
   let queue: Promise<unknown> = Promise.resolve();
+  const decode = (req: TranscribeRequest, timestamps: "none" | "word") => {
+    const language = req.language && languages.includes(req.language) ? req.language : undefined;
+    const run = queue.then(() =>
+      session.run(req.samples, {
+        timestamps,
+        ...(language ? { language } : {}),
+        ...(takesVocabulary && req.vocabulary?.length ? { vocabulary: req.vocabulary } : {}),
+      }),
+    );
+    queue = run.catch(() => {});
+    return run;
+  };
   return {
     sampleRate: nativeSampleRate || 16_000,
     backend: model.backend,
-    transcribe(req) {
-      const language = req.language && languages.includes(req.language) ? req.language : undefined;
-      const run = queue.then(async () => {
-        const result = await session.run(req.samples, {
-          timestamps: "none",
-          ...(language ? { language } : {}),
-          ...(takesVocabulary && req.vocabulary?.length ? { vocabulary: req.vocabulary } : {}),
-        });
-        return result.text.trim();
-      });
-      queue = run.catch(() => {});
-      return run;
+    transcribe: async (req) => (await decode(req, "none")).text.trim(),
+    transcribeWords: async (req) => {
+      const { text, words } = await decode(req, "word");
+      return {
+        text: text.trim(),
+        words: words.map((w) => ({ text: w.text.trim(), startMs: w.t0Ms, endMs: w.t1Ms })),
+      };
     },
   };
 }
