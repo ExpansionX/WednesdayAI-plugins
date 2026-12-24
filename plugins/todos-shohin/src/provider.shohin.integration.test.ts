@@ -213,6 +213,55 @@ if (baseUrl && shohinDir && databaseUrl) {
       }
     });
 
+    it("lets the person move a task to work and back, never their agent", async () => {
+      const { provider } = await makeOrg();
+      const alice = { kind: "person" as const, id: "alice" };
+      const ops = { kind: "agent" as const, id: "ops" };
+      const site = await provider
+        .forAuthor(alice)
+        .createProject({ name: "Site", ownerPerson: "alice" });
+      const view = provider.forPersonal({ person: "alice" });
+      const opsView = provider.forPersonal({ person: "alice", agentId: "ops" });
+      if (!view || !opsView) {
+        throw new Error("alice has a personal view, and ops is in her personalAgents");
+      }
+      const projects = await view.listProjects({ ownerPerson: "alice" });
+      expect(projects.find((project) => project.id === site.id)).toMatchObject({
+        companyName: null,
+      });
+      // Shohin makes everyone one marked default personal project (its ADR-0029).
+      const homes = projects.filter((project) => "isDefault" in project);
+      expect(homes).toMatchObject([{ name: "Personal", personal: true }]);
+      const home = homes[0]!.id;
+      const { todo } = await view.create({
+        title: "Compare quotes",
+        status: "todo",
+        priority: "medium",
+        ownerPerson: "alice",
+        projectId: home,
+        tags: [],
+        links: [],
+        createdBy: alice,
+      });
+      await view.addNote(todo.id, { author: alice, text: "Two so far" });
+      await expect(
+        opsView.forAuthor(ops).update(todo.id, { projectId: site.id }),
+      ).rejects.toMatchObject({ code: "invalid-input" });
+      expect(await provider.get(todo.id)).toBeNull();
+
+      const shared = await view.forAuthor(alice).update(todo.id, { projectId: site.id });
+      expect(shared).toMatchObject({ projectId: site.id, ownerPerson: "alice" });
+      expect(shared).not.toHaveProperty("personal");
+      expect(await provider.get(todo.id)).toMatchObject({ projectId: site.id });
+      expect((await view.listNotes(todo.id)).map((note) => note.text)).toEqual(["Two so far"]);
+
+      expect(await view.forAuthor(alice).update(todo.id, { projectId: home })).toMatchObject({
+        projectId: home,
+        personal: true,
+      });
+      expect(await provider.get(todo.id)).toBeNull();
+    });
+
     it("shows an agent with no person only the unowned tasks it holds", async () => {
       const provider = await makeProvider();
       const base = { status: "todo", priority: "medium", tags: [], links: [] } as const;
