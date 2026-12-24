@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0 (2026-12-24)
+
+## What's Changed
+* fix(local-stt): report the last phrase when Dictate stops, and survive Homebrew upgrades by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/34
+* feat(local-stt): tell who is speaking on each line of a live turn by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/38
+* feat(todos-shohin): let a person move a task between personal and work projects by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/39
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.3.0...todos-shohin-v1.4.0
+
 ## 1.3.0 (2026-12-22)
 
 ## What's Changed
