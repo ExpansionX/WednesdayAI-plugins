@@ -102,8 +102,12 @@ their ids.
   versions show none of them. Shohin lets only the owner in, so these reads and writes use the
   person's token, and Shohin's history shows the person even when an agent made the change. A note
   still names the agent. A colleague's personal task assigned to you shows to you, never to your
-  agents. Shohin refuses to move a task between a personal and an organization
-  project.
+  agents.
+- **Moving between projects.** A person can move their task between any two projects they see, personal
+  and work included; Shohin's own rules decide (its ADR-0028), and its reason shows when it refuses.
+  Agents can't move a task between a personal and a work project, because that changes who sees it.
+- **Project names.** The provider passes on the client's company and the default personal project
+  (Shohin ADR-0029; SDK contract 2.109 shows them).
 - **Statuses.** Shohin has no `blocked` status (it derives blocked from dependencies), so Tasks
   offers the other six and refuses `blocked`. The provider walks Shohin's allowed transitions.
 - **Epics, subtasks and time** stay Shohin features.

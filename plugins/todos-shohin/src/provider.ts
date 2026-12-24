@@ -40,6 +40,8 @@ const MAX_LIMIT = 200;
 // forPersonal and so never see a personal row.
 type PersonalTodo = Todo & { personal?: true };
 type PersonalProject = TodoProject & { personal?: true };
+// Since SDK contract 2.109: whose project it is, and where a personal task goes by default.
+type LabelledProject = PersonalProject & { companyName?: string | null; isDefault?: true };
 type PersonalQuery = TodoListQuery & { personal?: boolean };
 
 type ShohinPerson = { id: string; email: string } | null;
@@ -78,6 +80,9 @@ type ShohinProject = {
   kind: string;
   status: string;
   requestedById: string | null;
+  /** Shohin ADR-0029; an older Shohin sends neither. */
+  companyName?: string | null;
+  isDefaultPersonal?: boolean;
 };
 type MatchGroup = {
   requestedById?: string | null;
@@ -101,9 +106,23 @@ const INVALID_INPUT_CODES = new Set([
   "CROSS_SCOPE_DEPENDENCY",
 ]);
 
+// Shohin's reasons for refusing a move are written for the person who asked, so they pass as they
+// are, without the tool's name.
+const MOVE_REFUSED_CODES = new Set([
+  "FORBIDDEN",
+  "BILLING_NOT_ALLOWED",
+  "PERSONAL_PROJECT_OWNER",
+  "ASSIGNEE_NOT_ALLOWED",
+  "INVALID_HIERARCHY",
+  "DEPENDENCY_PROJECT_MISMATCH",
+]);
+
 function failure(tool: string, result: ShohinFail): Error {
   if (result.code === "NOT_FOUND") {
     return new TodoError("not-found", `${tool}: ${result.error}`);
+  }
+  if (tool === "move_task" && MOVE_REFUSED_CODES.has(result.code)) {
+    return new TodoError("invalid-input", result.error);
   }
   if (result.code === "ASSIGNEE_NOT_ALLOWED") {
     return new TodoError("unknown-assignee", `${tool}: ${result.error}`);
@@ -392,12 +411,13 @@ export function createShohinTodoProvider(params: {
     return byId;
   }
 
-  function toProject(project: ShohinProject, personById: Map<string, string>): TodoProject {
+  function toProject(project: ShohinProject, personById: Map<string, string>): LabelledProject {
     return {
       id: project.id,
       name: project.name,
       ownerPerson: (project.requestedById && personById.get(project.requestedById)) || null,
       archived: project.status === "archived",
+      ...(project.companyName !== undefined ? { companyName: project.companyName } : {}),
     };
   }
 
@@ -488,13 +508,25 @@ export function createShohinTodoProvider(params: {
         const personal = await personalIds();
         // Only its owner can write a personal task, so an agent let in writes with their token.
         const token = isPersonal(task, personal) ? personToken() : tokenOf(author);
-        if (
+        // Crossing changes who can see the task, so only the person makes that call; the Tasks panel
+        // warns them first. An assistant with their token would skip the warning.
+        const crosses =
           patch.projectId !== undefined &&
-          personal.has(patch.projectId || "") !== isPersonal(task, personal)
+          personal.has(patch.projectId) !== isPersonal(task, personal);
+        if (crosses && author.kind !== "person") {
+          throw new TodoError(
+            "invalid-input",
+            "only the person can move a task between a personal and a work project; ask them to move it in Tasks",
+          );
+        }
+        // Shohin can refuse the move, and by then the other fields would already be saved.
+        if (
+          crosses &&
+          Object.entries(patch).some(([key, value]) => key !== "projectId" && value !== undefined)
         ) {
           throw new TodoError(
             "invalid-input",
-            "a task can't move between a personal and a shared project; create a new one there",
+            "move the task between personal and work on its own, then change the rest",
           );
         }
         const target = patch.status === undefined ? undefined : shohinStatusOf(patch.status);
@@ -681,7 +713,7 @@ export function createShohinTodoProvider(params: {
       },
     };
 
-    async function listVisibleProjects(): Promise<PersonalProject[]> {
+    async function listVisibleProjects(): Promise<LabelledProject[]> {
       const mine = await personalProjects();
       return [
         ...(await listOwnProjects()),
@@ -691,6 +723,7 @@ export function createShohinTodoProvider(params: {
           ownerPerson: person ?? null,
           archived: project.status === "archived",
           personal: true as const,
+          ...(project.isDefaultPersonal ? { isDefault: true as const } : {}),
         })),
       ];
     }

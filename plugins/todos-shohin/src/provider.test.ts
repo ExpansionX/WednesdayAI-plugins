@@ -503,7 +503,12 @@ describe("personal projects", () => {
   });
 
   /** Like Shohin: only Alice's token reaches the personal project and its task. */
-  function fakeShohin() {
+  function fakeShohin(
+    options: {
+      move?: { code: string; error: string };
+      projects?: Array<Record<string, unknown> & { kind: string }>;
+    } = {},
+  ) {
     const calls: Array<{ token: string; tool: string; args: Record<string, unknown> }> = [];
     const call = async (token: string, tool: string, args: Record<string, unknown>) => {
       calls.push({ token, tool, args });
@@ -514,6 +519,14 @@ describe("personal projects", () => {
         case "list_assignees":
           return ok([who, { id: "u-main", email: "monday@ai.test" }]);
         case "list_projects": {
+          if (options.projects) {
+            const wanted = args.scope === "personal";
+            return ok(
+              options.projects.filter(
+                (row) => (row.kind === "personal") === wanted && (!wanted || mine),
+              ),
+            );
+          }
           const home = { id: "home", name: "Home", kind: "personal", status: "active" };
           const site = { id: "site", name: "Website", kind: "internal", status: "active" };
           return ok(
@@ -548,6 +561,10 @@ describe("personal projects", () => {
             authorAgentId: args.authorAgentId ?? null,
             taskId: args.taskId,
           });
+        case "move_task":
+          return options.move
+            ? { ok: false as const, ...options.move }
+            : ok(task(String(args.taskId), String(args.projectId)));
         default:
           return ok(task(String(args.taskId), "home"));
       }
@@ -628,10 +645,27 @@ describe("personal projects", () => {
     });
   });
 
-  it("refuses to move a task across the personal line before it changes anything", async () => {
+  it("moves a person's task across the personal line both ways, with their own token", async () => {
+    const { provider, calls } = fakeShohin();
+    const writer = provider
+      .forPersonal({ person: "alice" })!
+      .forAuthor({ kind: "person", id: "alice" });
+    for (const [id, projectId] of [
+      ["shared", "home"],
+      ["private", "site"],
+    ] as const) {
+      await writer.update(id, { projectId });
+      expect(calls.findLast((entry) => entry.tool === "move_task")).toEqual({
+        token: "alice",
+        tool: "move_task",
+        args: { taskId: id, projectId },
+      });
+    }
+  });
+
+  it("refuses an assistant's move across the line before it changes anything", async () => {
     const { provider, calls } = fakeShohin();
     const writer = provider.forPersonal({ person: "alice", agentId: "main" })!.forAuthor(monday);
-    const refused = { code: "invalid-input", message: /personal and a shared project/ };
     const cross = [
       ["shared", "home"],
       ["private", "site"],
@@ -639,10 +673,61 @@ describe("personal projects", () => {
     ] as const;
     for (const [id, projectId] of cross) {
       const error = await writer.update(id, { title: "x", projectId }).catch((e: unknown) => e);
-      expect(error).toMatchObject({ code: refused.code });
-      expect(String(error)).toMatch(refused.message);
+      expect(error).toMatchObject({ code: "invalid-input" });
+      expect(String(error)).toMatch(/only the person can move/);
     }
     expect(calls.some((entry) => /update|move|transition/.test(entry.tool))).toBe(false);
+  });
+
+  it("takes a move across the line only on its own, so a refusal changes nothing", async () => {
+    const { provider, calls } = fakeShohin();
+    const writer = provider
+      .forPersonal({ person: "alice" })!
+      .forAuthor({ kind: "person", id: "alice" });
+    await expect(
+      writer.update("private", { projectId: "site", status: "done", title: "x" }),
+    ).rejects.toMatchObject({
+      code: "invalid-input",
+      message: expect.stringMatching(/on its own/),
+    });
+    expect(calls.some((entry) => /update|move|transition/.test(entry.tool))).toBe(false);
+  });
+
+  it.each([
+    ["FORBIDDEN", "Only the person who asked for this task can move it"],
+    ["BILLING_NOT_ALLOWED", "Invoiced time cannot move"],
+    ["PERSONAL_PROJECT_OWNER", "Someone else has logged time on this task"],
+    ["ASSIGNEE_NOT_ALLOWED", "Someone else owns a decision on this task"],
+    ["INVALID_HIERARCHY", "Only a top-level task can move"],
+    ["DEPENDENCY_PROJECT_MISMATCH", "Dependencies must stay within one project"],
+  ])("passes on Shohin's reason for refusing a move (%s)", async (code, reason) => {
+    const { provider } = fakeShohin({ move: { code, error: reason } });
+    const writer = provider
+      .forPersonal({ person: "alice" })!
+      .forAuthor({ kind: "person", id: "alice" });
+    await expect(writer.update("shared", { projectId: "home" })).rejects.toMatchObject({
+      code: "invalid-input",
+      message: reason,
+    });
+  });
+
+  it("says whose each project is and which personal one is the default", async () => {
+    const { provider } = fakeShohin({
+      projects: [
+        { id: "p", name: "Personal", kind: "personal", companyName: null, isDefaultPersonal: true },
+        { id: "home", name: "Home", kind: "personal", companyName: null, isDefaultPersonal: false },
+        { id: "site", name: "Website", kind: "internal", companyName: null },
+        { id: "uplift", name: "Uplift", kind: "client", companyName: "Alto" },
+        { id: "old", name: "From an older Shohin", kind: "client" },
+      ],
+    });
+    const rows = await provider.forPersonal({ person: "alice" })!.listProjects({ all: true });
+    const row = (id: string) => rows.find((project) => project.id === id);
+    expect(row("p")).toMatchObject({ personal: true, isDefault: true });
+    expect(row("home")).not.toHaveProperty("isDefault");
+    expect(row("site")).toMatchObject({ companyName: null });
+    expect(row("uplift")).toMatchObject({ companyName: "Alto" });
+    expect(row("old")).not.toHaveProperty("companyName");
   });
 
   it("hides a personal task delegated to the service member", async () => {
