@@ -679,6 +679,20 @@ describe("personal projects", () => {
     expect(calls.some((entry) => /update|move|transition/.test(entry.tool))).toBe(false);
   });
 
+  it("takes a move across the line only on its own, so a refusal changes nothing", async () => {
+    const { provider, calls } = fakeShohin();
+    const writer = provider
+      .forPersonal({ person: "alice" })!
+      .forAuthor({ kind: "person", id: "alice" });
+    await expect(
+      writer.update("private", { projectId: "site", status: "done", title: "x" }),
+    ).rejects.toMatchObject({
+      code: "invalid-input",
+      message: expect.stringMatching(/on its own/),
+    });
+    expect(calls.some((entry) => /update|move|transition/.test(entry.tool))).toBe(false);
+  });
+
   it.each([
     ["FORBIDDEN", "Only the person who asked for this task can move it"],
     ["BILLING_NOT_ALLOWED", "Invoiced time cannot move"],

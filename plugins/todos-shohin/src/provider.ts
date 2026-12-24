@@ -510,14 +510,23 @@ export function createShohinTodoProvider(params: {
         const token = isPersonal(task, personal) ? personToken() : tokenOf(author);
         // Crossing changes who can see the task, so only the person makes that call; the Tasks panel
         // warns them first. An assistant with their token would skip the warning.
-        if (
+        const crosses =
           patch.projectId !== undefined &&
-          author.kind !== "person" &&
-          personal.has(patch.projectId) !== isPersonal(task, personal)
-        ) {
+          personal.has(patch.projectId) !== isPersonal(task, personal);
+        if (crosses && author.kind !== "person") {
           throw new TodoError(
             "invalid-input",
             "only the person can move a task between a personal and a work project; ask them to move it in Tasks",
+          );
+        }
+        // Shohin can refuse the move, and by then the other fields would already be saved.
+        if (
+          crosses &&
+          Object.entries(patch).some(([key, value]) => key !== "projectId" && value !== undefined)
+        ) {
+          throw new TodoError(
+            "invalid-input",
+            "move the task between personal and work on its own, then change the rest",
           );
         }
         const target = patch.status === undefined ? undefined : shohinStatusOf(patch.status);
