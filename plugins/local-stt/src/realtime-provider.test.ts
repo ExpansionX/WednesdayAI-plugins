@@ -59,11 +59,12 @@ afterEach(() => {
 async function service(
   onUpgrade?: (url: URL) => void,
   voicePrint: () => Promise<VoicePrint> = async () => fakeVoicePrint(),
+  speechEngine: Engine = engine,
 ) {
   const server = createSttServer({
     token: "tok",
     modelId: "parakeet-tdt-0.6b-v3",
-    state: () => ({ status: "ready", engine, vad: fakeVad }),
+    state: () => ({ status: "ready", engine: speechEngine, vad: fakeVad }),
     voicePrint,
     log: () => {},
   });
@@ -157,8 +158,37 @@ describe("local-stt realtime provider against the real service", () => {
     await rec.done;
     expect(rec.events.filter((e) => e.startsWith("end_of_turn")).length).toBe(2);
     expect(rec.events[0]).toBe("speech_start");
-    expect(rec.events.find((e) => e.startsWith("transcript:"))).toMatch(/^transcript:phrase 1/);
     expect(rec.events.some((e) => e.startsWith("error"))).toBe(false);
+  });
+
+  it("Voice (vad): gives words while the speaker is still talking, on top of the turn so far", async () => {
+    const baseUrl = await service();
+    const rec = recorder();
+    const session = createLocalRealtimeProvider({}).createSession({
+      providerConfig: { baseUrl, apiKey: "tok", commitStrategy: "vad", endOfTurnSilenceMs: 4000 },
+      ...rec.callbacks,
+    });
+    await session.connect();
+    for (let i = 0; i < 10; i++) session.sendAudio(pcm(0.05, 0.5));
+    await until(() => rec.events.length >= 2);
+    expect(rec.events).toEqual(["speech_start", expect.stringMatching(/^partial:phrase 1 /)]);
+    session.close();
+    await rec.done;
+  });
+
+  it("Voice (vad): closes the turn when the speech held no words", async () => {
+    const baseUrl = await service(undefined, undefined, { ...engine, transcribe: async () => "" });
+    const rec = recorder();
+    const session = createLocalRealtimeProvider({}).createSession({
+      providerConfig: { baseUrl, apiKey: "tok", commitStrategy: "vad", endOfTurnSilenceMs: 500 },
+      ...rec.callbacks,
+    });
+    await session.connect();
+    for (const chunk of [pcm(1, 0.5), pcm(0.8, 0)]) session.sendAudio(chunk);
+    await until(() => rec.events.some((e) => e.startsWith("end_of_turn")));
+    session.close();
+    await rec.done;
+    expect(rec.events).toEqual(["speech_start", "transcript:", "end_of_turn:"]);
   });
 
   it("Dictate (manual): live partials, then the whole take once at close", async () => {
@@ -330,7 +360,7 @@ describe("telling voices apart against the real service", () => {
       loaded = true;
       return fakeVoicePrint();
     });
-    expect(turn).toEqual({ text: expect.stringMatching(/^phrase 1 \(\S+s\)$/) });
+    expect(turn).toEqual({ text: expect.stringMatching(/^phrase \d+ \(\S+s\)$/) });
     expect(loaded).toBe(false);
   });
 

@@ -44,7 +44,8 @@ For live Dictate and Voice mode, make it the streaming speech-to-text provider:
 ```
 
 `talk.providers.local-stt` takes the same `baseUrl` and `apiKey` as below. Voice mode ends a
-turn after `talk.conversation.endOfTurnSilenceMs` of silence (Silero VAD finds the pauses);
+turn after `talk.conversation.endOfTurnSilenceMs` of silence (Silero VAD finds the pauses)
+and hears words while you are still talking, so you can interrupt a reply;
 Dictate shows text phrase by phrase and gives the whole take when you stop.
 
 ### Options

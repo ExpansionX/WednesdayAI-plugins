@@ -16,8 +16,11 @@ function run(probs: number[], pauseMs = 500): SegmentEvent[] {
 describe("PauseSegmenter", () => {
   it("cuts a phrase at a pause and marks it as an end of turn", () => {
     const events = run([...silence(5), ...speech(20), ...silence(20)]);
-    expect(events.map((e) => e.kind)).toEqual(["speech-start", "phrase"]);
-    const phrase = events[1] as Extract<SegmentEvent, { kind: "phrase" }>;
+    expect(events.map((e) => e.kind).filter((kind) => kind !== "interim")).toEqual([
+      "speech-start",
+      "phrase",
+    ]);
+    const phrase = events.at(-1) as Extract<SegmentEvent, { kind: "phrase" }>;
     expect(phrase.pause).toBe(true);
     expect(phrase.speech.length * FRAME).toBe(phrase.samples.length);
     expect(phrase.speech.indexOf(true)).toBe(5);
@@ -25,6 +28,20 @@ describe("PauseSegmenter", () => {
     // Preroll (5 frames held) + speech (20) + a little of the pause, not all of it.
     expect(phrase.samples.length).toBeGreaterThanOrEqual(25 * FRAME);
     expect(phrase.samples.length).toBeLessThan(45 * FRAME);
+  });
+
+  it("looks at an open phrase early, as it grows, and at each short breath", () => {
+    // 0.4 s of speech is 13 frames, 0.8 s is 25, a 0.2 s breath 7.
+    const at = (probs: number[]) =>
+      run(probs, 2000)
+        .filter((e) => e.kind === "interim")
+        .map((e) => e.samples.length / FRAME);
+    expect(at(speech(12))).toEqual([]);
+    expect(at(speech(13))).toEqual([13]);
+    expect(at(speech(13 + 25))).toEqual([13, 38]);
+    // "Stop": too short for the first look, so the breath after it is what gives the word.
+    expect(at([...speech(9), ...silence(40)])).toEqual([16]);
+    expect(at([...speech(4), ...silence(80)])).toEqual([]);
   });
 
   it("never makes a phrase out of a click", () => {

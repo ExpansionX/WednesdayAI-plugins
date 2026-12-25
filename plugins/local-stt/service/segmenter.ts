@@ -11,9 +11,16 @@ const PREROLL_SECONDS = 0.4;
 const MIN_SPEECH_SECONDS = 0.25;
 // Bound one decode; a phrase this long is cut even without a pause.
 const MAX_PHRASE_SECONDS = 20;
+// Words while the speaker is still talking: Voice waits well under a second for them before a
+// paused reply carries on, so the first look comes early, and again at each short breath.
+const FIRST_INTERIM_SPEECH_SECONDS = 0.4;
+const INTERIM_SPEECH_SECONDS = 0.8;
+const INTERIM_BREATH_SECONDS = 0.2;
 
 export type SegmentEvent =
   | { kind: "speech-start" }
+  /** The open phrase so far, with new speech in it since the last one. The phrase goes on. */
+  | { kind: "interim"; samples: Float32Array }
   /**
    * `pause`: the speaker stopped (an end of turn). Otherwise the phrase hit the decode bound or input
    * ended. A pause right after a decode-bound cut ends the turn with no new audio: `samples` is empty.
@@ -43,6 +50,9 @@ export class PauseSegmenter {
   private readonly minSpeechFrames: number;
   private readonly prerollFrames: number;
   private readonly maxPhraseFrames: number;
+  private readonly firstInterimFrames: number;
+  private readonly nextInterimFrames: number;
+  private readonly breathFrames: number;
   private unscored: Float32Array = new Float32Array(0);
   private preroll: Float32Array[] = [];
   private phrase: Float32Array[] = [];
@@ -51,6 +61,8 @@ export class PauseSegmenter {
   private inSpeech = false;
   private speechFrames = 0;
   private silentFrames = 0;
+  /** `speechFrames` at the last interim. */
+  private interimFrames = 0;
 
   private readonly opts: SegmenterOptions;
 
@@ -61,6 +73,9 @@ export class PauseSegmenter {
     this.minSpeechFrames = frames(MIN_SPEECH_SECONDS);
     this.prerollFrames = frames(PREROLL_SECONDS);
     this.maxPhraseFrames = frames(MAX_PHRASE_SECONDS);
+    this.firstInterimFrames = frames(FIRST_INTERIM_SPEECH_SECONDS);
+    this.nextInterimFrames = frames(INTERIM_SPEECH_SECONDS);
+    this.breathFrames = frames(INTERIM_BREATH_SECONDS);
   }
 
   /** Audio fed to the VAD; scored later by `score`. */
@@ -116,10 +131,14 @@ export class PauseSegmenter {
           });
           this.phrase = [];
           this.speech = [];
+          this.interimFrames = this.speechFrames;
         } else {
           // 20 s of not-quite-speech (a hum near the threshold) is noise, not a phrase.
           this.reset();
         }
+      } else if (this.interimDue()) {
+        this.interimFrames = this.speechFrames;
+        events.push({ kind: "interim", samples: concat(this.phrase) });
       }
     }
     this.unscored = this.unscored.slice(Math.min(offset, this.unscored.length));
@@ -132,6 +151,15 @@ export class PauseSegmenter {
     this.preroll = [];
     this.unscored = new Float32Array(0);
     return events;
+  }
+
+  private interimDue(): boolean {
+    const fresh = this.speechFrames - this.interimFrames;
+    if (fresh === 0 || this.speechFrames < this.minSpeechFrames) {
+      return false;
+    }
+    const enough = this.interimFrames === 0 ? this.firstInterimFrames : this.nextInterimFrames;
+    return fresh >= enough || this.silentFrames === this.breathFrames;
   }
 
   private endPhrase(pause: boolean): SegmentEvent[] {
@@ -155,5 +183,6 @@ export class PauseSegmenter {
     this.inSpeech = false;
     this.speechFrames = 0;
     this.silentFrames = 0;
+    this.interimFrames = 0;
   }
 }
