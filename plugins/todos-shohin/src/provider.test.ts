@@ -800,16 +800,22 @@ describe("personal projects", () => {
     });
   });
 
-  it("treats a note in the person's own Inbox as personal, though its project is hidden", async () => {
+  it("opens a note in the person's own Inbox to them alone, as personal", async () => {
     const { calls, provider } = fakeShohin();
-    const theirs = provider.forPersonal({ person: "alice", agentId: "main" });
+    const theirs = provider.forPersonal({ person: "alice" });
     expect(await theirs?.get("note")).toMatchObject({ personal: true, status: "backlog" });
-    await theirs?.forAuthor(monday).update("note", { title: "y" });
+    // Its project is hidden, so "no project" is no move and the title may change with it.
+    await theirs
+      ?.forAuthor({ kind: "person", id: "alice" })
+      .update("note", { title: "y", projectId: "" });
     expect(calls.find((entry) => entry.tool === "update_task")?.token).toBe("alice");
-    await expect(theirs?.forAuthor(monday).update("note", { projectId: "site" })).rejects.toThrow(
-      /only the person can move/,
-    );
     expect(calls.some((entry) => entry.tool === "move_task")).toBe(false);
+
+    const helper = provider.forPersonal({ person: "alice", agentId: "main" });
+    expect(await helper?.get("note")).toBeNull();
+    expect(await helper?.forAuthor(monday).update("note", { title: "z" })).toBeNull();
+    expect(await helper?.addNote("note", { author: monday, text: "hi" })).toBeNull();
+    expect(await helper?.listNotes("note")).toEqual([]);
   });
 
   it("moves a person's task across the personal line both ways, with their own token", async () => {

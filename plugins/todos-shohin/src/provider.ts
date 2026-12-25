@@ -447,8 +447,10 @@ export function createShohinTodoProvider(params: {
   function view(person?: string, agentId?: string): ShohinView {
     // Someone else's private task, assigned to this reader, is for the reader alone: its owner
     // let in neither the reader's agents nor the people the service member answers.
+    // So is their own Inbox: `personalAgents` opens personal projects, not notes not yet sorted.
     const hidden = (task: ShohinTask): boolean =>
-      task.delegated === true && (person === undefined || agentId !== undefined);
+      (task.delegated === true || task.inbox === "personal") &&
+      (person === undefined || agentId !== undefined);
     const personToken = () => readToken(principalOf(person ?? ""), env);
     const read = (tool: string, args: Record<string, unknown>) =>
       person === undefined ? runService(tool, args) : run(personToken(), tool, args);
@@ -546,6 +548,8 @@ export function createShohinTodoProvider(params: {
         // warns them first. An assistant with their token would skip the warning.
         const crosses =
           patch.projectId !== undefined &&
+          // An Inbox task has no project already, so "no project" moves nothing.
+          !(task.inbox && !patch.projectId) &&
           personal.has(patch.projectId) !== isPersonal(task, personal);
         if (crosses && author.kind !== "person") {
           throw new TodoError(
