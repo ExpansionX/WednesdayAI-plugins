@@ -21,6 +21,7 @@ import {
   SHOHIN_TODO_STATUSES,
   toShohinStatus,
   transitionPath,
+  UnknownShohinStatusError,
   type ShohinStatus,
 } from "./status.ts";
 
@@ -65,6 +66,8 @@ type ShohinTask = {
   notes?: ShohinNote[];
   /** Someone else's personal task, assigned to the reading member. */
   delegated?: boolean;
+  /** Whose Inbox the task waits in, without a project yet (Shohin ADR-0030). */
+  inbox?: "internal" | "personal" | null;
 };
 type ShohinNote = {
   id: string;
@@ -148,6 +151,7 @@ export function createShohinTodoProvider(params: {
   config: TodosShohinConfig;
   call: ShohinCall;
   env?: NodeJS.ProcessEnv;
+  warn?: (message: string) => void;
 }): ShohinTodoProvider {
   const { config, call } = params;
   const env = params.env ?? process.env;
@@ -157,6 +161,7 @@ export function createShohinTodoProvider(params: {
   const agentByEmail = new Map(
     Object.entries(config.agents).map(([agent, entry]) => [entry.email, agent]),
   );
+  const reportedStatuses = new Set<string>();
   let memberIdByEmail: Map<string, string> | undefined;
   let defaultProjectId: Promise<string> | undefined;
 
@@ -292,8 +297,13 @@ export function createShohinTodoProvider(params: {
       return;
     }
     if (isShohinTerminal(current)) {
-      await run(token, "reopen_task", { taskId });
-      current = "todo";
+      const reopened = (await run(token, "reopen_task", { taskId })).data as ShohinTask;
+      current = reopened.status as ShohinStatus;
+      // Shohin reopens unplanned work into Planning, and a note without a project into the Inbox.
+      // That is as open as it gets here, so asking for `todo` ends there instead of failing.
+      if (to === "todo" && fromShohinStatus(current) === "backlog") {
+        return;
+      }
     }
     for (const step of transitionPath(current, to)) {
       await run(token, "transition_task", { taskId, status: step });
@@ -452,7 +462,7 @@ export function createShohinTodoProvider(params: {
     const personalIds = async (): Promise<ReadonlySet<string>> =>
       new Set((await personalProjects()).map((project) => project.id));
     const isPersonal = (task: ShohinTask, personal: ReadonlySet<string>): boolean =>
-      task.delegated === true || personal.has(task.projectId);
+      task.delegated === true || task.inbox === "personal" || personal.has(task.projectId);
 
     async function toTodo(task: ShohinTask, personal: ReadonlySet<string>): Promise<PersonalTodo> {
       if (task.requestedBy === undefined) {
@@ -473,8 +483,10 @@ export function createShohinTodoProvider(params: {
         ownerPerson: owner ?? null,
         ...(assigneePerson ? { assigneePerson } : {}),
         ...(assigneeAgent ? { assigneeAgent } : {}),
-        // A delegated task's project is not the reader's to see.
-        ...(task.projectId !== defaultId && !task.delegated ? { projectId: task.projectId } : {}),
+        // A delegated task's project is not the reader's to see, and an Inbox has none to show.
+        ...(task.projectId !== defaultId && !task.delegated && !task.inbox
+          ? { projectId: task.projectId }
+          : {}),
         tags: task.tags,
         ...(task.dueDate ? { dueAt: task.dueDate } : {}),
         links: task.links ?? [],
@@ -485,6 +497,28 @@ export function createShohinTodoProvider(params: {
         providerUrl: `${config.baseUrl}/dashboard/tasks/${encodeURIComponent(task.id)}`,
         ...(isPersonal(task, personal) ? { personal: true as const } : {}),
       };
+    }
+
+    /** The row, or nothing when its status is unknown: one such task must not fail a whole list. */
+    async function toListed(
+      task: ShohinTask,
+      personal: ReadonlySet<string>,
+    ): Promise<PersonalTodo[]> {
+      try {
+        return [await toTodo(task, personal)];
+      } catch (error) {
+        if (!(error instanceof UnknownShohinStatusError)) {
+          throw error;
+        }
+        // Lists are read often, so say it once per status.
+        if (!reportedStatuses.has(error.status)) {
+          reportedStatuses.add(error.status);
+          params.warn?.(
+            `${error.message}. Tasks with it are left out of lists (first: ${task.id})`,
+          );
+        }
+        return [];
+      }
     }
 
     async function getTask(id: string): Promise<ShohinTask | null> {
@@ -529,7 +563,13 @@ export function createShohinTodoProvider(params: {
             "move the task between personal and work on its own, then change the rest",
           );
         }
-        const target = patch.status === undefined ? undefined : shohinStatusOf(patch.status);
+        // Read first: a status this version doesn't know must stop the edit before any write.
+        const shown = fromShohinStatus(task.status);
+        // An Inbox or Planning task reads as `backlog`, so asking for that changes nothing.
+        const target =
+          patch.status === undefined || patch.status === shown
+            ? undefined
+            : shohinStatusOf(patch.status);
         const details: Record<string, unknown> = {
           ...(patch.title !== undefined ? { title: patch.title } : {}),
           ...(patch.description !== undefined ? { description: patch.description || null } : {}),
@@ -545,15 +585,24 @@ export function createShohinTodoProvider(params: {
             "only its owner can edit this task; you can change its status or add a note",
           );
         }
+        let status = task.status as ShohinStatus;
+        // Shohin starts an Inbox task only once it has a project, so that move comes first. An
+        // `inbox` status can't enter a project; "no project" leaves the task where it is.
+        if (task.inbox && patch.projectId) {
+          if (status === "inbox") {
+            status = target === undefined || target === "cancelled" ? "backlog" : "todo";
+          }
+          await run(token, "move_task", { taskId: id, projectId: patch.projectId, status });
+        }
         // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
         // runs before the field edits.
         if (target !== undefined) {
-          await walkStatus(token, id, task.status as ShohinStatus, target);
+          await walkStatus(token, id, status, target);
         }
         if (Object.keys(details).length > 0) {
           await run(token, "update_task", { taskId: id, ...details });
         }
-        if (patch.projectId !== undefined) {
+        if (patch.projectId !== undefined && !task.inbox) {
           const projectId = patch.projectId || (await defaultProject());
           if (projectId !== task.projectId) {
             await run(token, "move_task", { taskId: id, projectId });
@@ -613,9 +662,10 @@ export function createShohinTodoProvider(params: {
           nextCursor: string | null;
         };
         const personal = await personalIds();
-        const items = await Promise.all(
-          page.tasks.filter((task) => !hidden(task)).map((task) => toTodo(task, personal)),
+        const rows = await Promise.all(
+          page.tasks.filter((task) => !hidden(task)).map((task) => toListed(task, personal)),
         );
+        const items = rows.flat();
         return page.nextCursor ? { items, nextCursor: page.nextCursor } : { items };
       },
 
@@ -660,7 +710,15 @@ export function createShohinTodoProvider(params: {
           const replay = (await getTask(createdTask.id)) ?? createdTask;
           return { todo: await toTodo(replay, personal), created: false };
         }
-        await walkStatus(token, createdTask.id, createdTask.status as ShohinStatus, target);
+        try {
+          await walkStatus(token, createdTask.id, createdTask.status as ShohinStatus, target);
+        } catch (error) {
+          // The task exists by now, so failing would make the caller create it again. Shohin may
+          // refuse the last step (an AI member can't sign off its own work): answer what it became.
+          if (!(error instanceof TodoError && error.code === "invalid-input")) {
+            throw error;
+          }
+        }
         const fresh = target === createdTask.status ? createdTask : await getTask(createdTask.id);
         return { todo: await toTodo(fresh ?? createdTask, personal), created: true };
       },

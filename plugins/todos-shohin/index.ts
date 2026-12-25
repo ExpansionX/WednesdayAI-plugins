@@ -13,7 +13,9 @@ const plugin = {
   register(api: OpenClawPluginApi) {
     const config = parseTodosShohinConfig(api.pluginConfig);
     const call = createShohinCall({ baseUrl: config.baseUrl, timeoutMs: config.timeoutMs });
-    api.registerTodoProvider(createShohinTodoProvider({ config, call }));
+    api.registerTodoProvider(
+      createShohinTodoProvider({ config, call, warn: (message) => api.logger.warn(message) }),
+    );
     registerShohinCli(api, config);
   },
 };

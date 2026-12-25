@@ -3,7 +3,7 @@ import plugin from "../index.ts";
 import { parseTodosShohinConfig, readToken } from "./config.ts";
 import { createShohinTodoProvider } from "./provider.ts";
 import { createShohinCall, ShohinTransportError, toShohinResult } from "./shohin-client.ts";
-import { transitionPath } from "./status.ts";
+import { fromShohinStatus, transitionPath } from "./status.ts";
 
 const config = parseTodosShohinConfig({
   baseUrl: "https://shohin.test/",
@@ -92,6 +92,22 @@ describe("transitionPath", () => {
     expect(transitionPath("in-review", "backlog")).toEqual(["in-progress", "todo", "backlog"]);
     expect(transitionPath("todo", "cancelled")).toEqual(["cancelled"]);
     expect(transitionPath("todo", "todo")).toEqual([]);
+  });
+
+  it("leaves the Inbox and Planning, and never passes through them", () => {
+    expect(transitionPath("planning", "in-progress")).toEqual(["todo", "in-progress"]);
+    expect(transitionPath("inbox", "cancelled")).toEqual(["cancelled"]);
+    expect(transitionPath("in-progress", "backlog")).toEqual(["todo", "backlog"]);
+  });
+
+  it("never jumps straight to done, which Shohin refuses from a token", () => {
+    expect(transitionPath("todo", "done")).toEqual(["in-progress", "in-review", "done"]);
+  });
+
+  it("reads both as backlog, and names a status it does not know", () => {
+    expect(fromShohinStatus("inbox")).toBe("backlog");
+    expect(fromShohinStatus("planning")).toBe("backlog");
+    expect(() => fromShohinStatus("someday")).toThrow(/"someday"; update the todos-shohin plugin/);
   });
 });
 
@@ -196,7 +212,15 @@ describe("todos-shohin provider", () => {
   });
 
   // One task held by a Shohin that answers like the real one for the fields under test.
-  function fakeShohin(start: Record<string, unknown>, replayed = false) {
+  function fakeShohin(
+    start: Record<string, unknown>,
+    replayed = false,
+    options: {
+      rows?: Array<Record<string, unknown>>;
+      reopensTo?: string;
+      refuses?: string;
+    } = {},
+  ) {
     const task: Record<string, unknown> = {
       id: "t1",
       title: "x",
@@ -239,7 +263,10 @@ describe("todos-shohin provider", () => {
         case "get_task":
           return ok({ ...task });
         case "list_tasks":
-          return ok({ tasks: [{ ...task }], nextCursor: null });
+          return ok({
+            tasks: (options.rows ?? [{}]).map((row) => ({ ...task, ...row })),
+            nextCursor: null,
+          });
         case "add_task_note":
           writes.push(`${tool}:${token}`);
           return ok({
@@ -252,8 +279,18 @@ describe("todos-shohin provider", () => {
           });
       }
       writes.push(`${tool}:${token}`);
+      if (tool === "transition_task" && args.status === options.refuses) {
+        return { ok: false as const, code: "INVALID_TRANSITION", error: "someone else checks it" };
+      }
       if (tool === "transition_task") {
         task.status = args.status;
+      }
+      if (tool === "reopen_task") {
+        task.status = options.reopensTo ?? "todo";
+      }
+      if (tool === "move_task") {
+        Object.assign(task, { projectId: args.projectId, status: args.status ?? task.status });
+        task.inbox = null;
       }
       if (tool === "create_task") {
         task.createdBy = who({ shn_s: "m-svc", shn_a: "m-alice", shn_m: "m-monday" }[token]);
@@ -265,8 +302,10 @@ describe("todos-shohin provider", () => {
       }
       return { ok: true as const, data: { ...task }, replayed: tool === "create_task" && replayed };
     });
-    const provider = createShohinTodoProvider({ config: withAgent, call, env: TOKENS });
-    return { provider, tools, writes, task };
+    const warn = vi.fn();
+    const provider = createShohinTodoProvider({ config: withAgent, call, env: TOKENS, warn });
+    const changes = () => tools.filter(([tool]) => !/^(get_|list_|create_project)/.test(tool));
+    return { provider, tools, writes, task, warn, changes };
   }
   const record = {
     title: "Call the plumber",
@@ -447,6 +486,112 @@ describe("todos-shohin provider", () => {
       .filter((t) => t !== "get_task" && t !== "create_project");
     expect(order).toEqual(["transition_task", "update_task"]);
   });
+
+  it("leaves work Shohin won't let its author finish in review", async () => {
+    const own = fakeShohin({}, false, { refuses: "done" });
+    const { todo, created } = await own.provider.create({
+      ...record,
+      status: "done",
+      ownerPerson: null,
+      createdBy: { kind: "operator" },
+    });
+    expect([created, todo.status]).toEqual([true, "in_review"]);
+    await expect(own.provider.update("t1", { status: "done" })).rejects.toMatchObject({
+      code: "invalid-input",
+      message: expect.stringContaining("someone else checks it"),
+    });
+  });
+
+  describe("Inbox, Planning and unknown statuses", () => {
+    const inbox = { status: "inbox", inbox: "internal", projectId: "p-hidden" };
+    const all = { visibility: { all: true as const } };
+
+    it("opens an Inbox and a Planning task as backlog", async () => {
+      expect(
+        await fakeShohin({ status: "planning", projectId: "p1" }).provider.get("t1"),
+      ).toMatchObject({ status: "backlog", projectId: "p1" });
+      const note = await fakeShohin(inbox).provider.get("t1");
+      expect(note?.status).toBe("backlog");
+      expect(note).not.toHaveProperty("projectId");
+    });
+
+    it("edits one without moving it, also when the edit repeats the status it shows", async () => {
+      for (const start of [inbox, { status: "planning" }]) {
+        const { provider, changes } = fakeShohin(start);
+        const todo = await provider.update("t1", { title: "y", status: "backlog" });
+        expect(changes()).toEqual([["update_task", { taskId: "t1", title: "y" }]]);
+        expect(todo?.status).toBe("backlog");
+      }
+    });
+
+    it("walks a Planning task out through todo, where Shohin asks for its plan", async () => {
+      const { provider, changes } = fakeShohin({ status: "planning" });
+      await provider.update("t1", { status: "in_progress" });
+      expect(changes().map(([, args]) => args.status)).toEqual(["todo", "in-progress"]);
+    });
+
+    it("gives an Inbox task its project before starting it", async () => {
+      const { provider, changes } = fakeShohin(inbox);
+      await provider.update("t1", { status: "in_progress", projectId: "p1" });
+      expect(changes()).toEqual([
+        ["move_task", { taskId: "t1", projectId: "p1", status: "todo" }],
+        ["transition_task", { taskId: "t1", status: "in-progress" }],
+      ]);
+    });
+
+    it("moves an Inbox task into a project as backlog, and a planned one still in Planning", async () => {
+      const moved = async (start: Record<string, unknown>) => {
+        const { provider, changes } = fakeShohin(start);
+        await provider.update("t1", { projectId: "p1" });
+        return changes();
+      };
+      expect(await moved(inbox)).toEqual([
+        ["move_task", { taskId: "t1", projectId: "p1", status: "backlog" }],
+      ]);
+      expect(await moved({ ...inbox, status: "planning" })).toEqual([
+        ["move_task", { taskId: "t1", projectId: "p1", status: "planning" }],
+      ]);
+    });
+
+    it("leaves an Inbox task where it is when asked for no project", async () => {
+      const { provider, changes } = fakeShohin(inbox);
+      await provider.update("t1", { projectId: "" });
+      expect(changes()).toEqual([]);
+    });
+
+    it("reopens a task whose plan was never approved into Planning, without failing", async () => {
+      const { provider, changes } = fakeShohin({ status: "cancelled" }, false, {
+        reopensTo: "planning",
+      });
+      expect((await provider.update("t1", { status: "todo" }))?.status).toBe("backlog");
+      expect(changes().map(([tool]) => tool)).toEqual(["reopen_task"]);
+    });
+
+    it("leaves a task with an unknown status out of the list and says so once", async () => {
+      const { provider, warn } = fakeShohin({}, false, {
+        rows: [{ id: "a" }, { id: "b", status: "someday" }, { id: "c", status: "planning" }],
+      });
+      const { items } = await provider.list(all);
+      expect(items.map((item) => [item.id, item.status])).toEqual([
+        ["a", "todo"],
+        ["c", "backlog"],
+      ]);
+      await provider.list(all);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[0]).toMatch(/"someday".*first: b/);
+    });
+
+    it("still fails a list for any other reason", async () => {
+      const { provider } = fakeShohin({ requestedBy: undefined });
+      await expect(provider.list(all)).rejects.toThrow(/requested by/);
+    });
+
+    it("changes nothing on a task whose status it does not know", async () => {
+      const { provider, changes } = fakeShohin({ status: "someday" });
+      await expect(provider.update("t1", { title: "y" })).rejects.toThrow(/someday/);
+      expect(changes()).toEqual([]);
+    });
+  });
 });
 
 describe("todos-shohin plugin", () => {
@@ -545,6 +690,9 @@ describe("personal projects", () => {
           return ok({ tasks: rows, nextCursor: null });
         }
         case "get_task":
+          if (args.taskId === "note" && mine) {
+            return ok({ ...task("note", "hidden"), status: "inbox", inbox: "personal" });
+          }
           return args.taskId === "shared"
             ? ok(task("shared", "site"))
             : args.taskId === "private" && mine
@@ -643,6 +791,18 @@ describe("personal projects", () => {
       token: "main",
       args: { requestedById: "u-alice" },
     });
+  });
+
+  it("treats a note in the person's own Inbox as personal, though its project is hidden", async () => {
+    const { calls, provider } = fakeShohin();
+    const theirs = provider.forPersonal({ person: "alice", agentId: "main" });
+    expect(await theirs?.get("note")).toMatchObject({ personal: true, status: "backlog" });
+    await theirs?.forAuthor(monday).update("note", { title: "y" });
+    expect(calls.find((entry) => entry.tool === "update_task")?.token).toBe("alice");
+    await expect(theirs?.forAuthor(monday).update("note", { projectId: "site" })).rejects.toThrow(
+      /only the person can move/,
+    );
+    expect(calls.some((entry) => entry.tool === "move_task")).toBe(false);
   });
 
   it("moves a person's task across the personal line both ways, with their own token", async () => {

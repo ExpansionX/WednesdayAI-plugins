@@ -113,7 +113,22 @@ if (baseUrl && shohinDir && databaseUrl) {
     const call = createShohinCall({ baseUrl, timeoutMs: 60_000 });
     return { env, call, provider: createShohinTodoProvider({ config, call, env }) };
   };
-  runTodoProviderConformance("todos-shohin (live Shohin)", makeProvider);
+  // The suite writes as the operator, so as the service member, and Shohin never lets an AI member
+  // finish its own work (its ADR-0032). Alice signs that work off.
+  runTodoProviderConformance("todos-shohin (live Shohin)", async () => {
+    const provider = await makeProvider();
+    const alice = provider.forAuthor({ kind: "person", id: "alice" });
+    return {
+      ...provider,
+      update: (id, patch) => (patch.status === "done" ? alice : provider).update(id, patch),
+      async create(input) {
+        const made = await provider.create(input);
+        const checked =
+          input.status === "done" ? await alice.update(made.todo.id, { status: "done" }) : null;
+        return checked ? { ...made, todo: checked } : made;
+      },
+    };
+  });
 
   describe("todos-shohin agents (live Shohin)", () => {
     it("keeps the person as owner while the agent creates, edits, notes and holds the task", async () => {
@@ -260,6 +275,72 @@ if (baseUrl && shohinDir && databaseUrl) {
         personal: true,
       });
       expect(await provider.get(todo.id)).toBeNull();
+    });
+
+    it("opens Inbox and Planning tasks, keeps them out of lists, and starts only what Shohin allows", async () => {
+      const { env, call, provider } = await makeOrg();
+      const alice = { kind: "person" as const, id: "alice" };
+      const ops = { kind: "agent" as const, id: "ops" };
+      const view = provider.forPersonal({ person: "alice" });
+      const opsView = provider.forPersonal({ person: "alice", agentId: "ops" });
+      if (!view || !opsView) {
+        throw new Error("alice has a personal view, and ops is in her personalAgents");
+      }
+      const site = await provider
+        .forAuthor(alice)
+        .createProject({ name: "Site", ownerPerson: "alice" });
+      const make = async (tool: string, args: Record<string, unknown>) => {
+        const made = await call(env.SHOHIN_ALICE ?? "", tool, args);
+        if (!made.ok) {
+          throw new Error(made.error);
+        }
+        return (made.data as { id: string }).id;
+      };
+      const planned = await make("create_task", {
+        projectId: site.id,
+        title: "Choose a printer",
+        status: "planning",
+      });
+      const note = await make("add_to_inbox", { title: "Ring the bank", personal: false });
+      const own = await make("add_to_inbox", { title: "Birthday present", personal: true });
+
+      expect(await view.get(planned)).toMatchObject({ status: "backlog", projectId: site.id });
+      const seen = await view.get(note);
+      expect(seen).toMatchObject({ status: "backlog" });
+      expect(seen).not.toHaveProperty("projectId");
+      expect(await view.get(own)).toMatchObject({ status: "backlog", personal: true });
+      expect(await provider.get(own)).toBeNull();
+      expect((await view.list({ visibility: { all: true } })).items).toEqual([]);
+
+      expect(
+        await view.forAuthor(alice).update(planned, { title: "Buy a printer", status: "backlog" }),
+      ).toMatchObject({ title: "Buy a printer", status: "backlog" });
+      await expect(
+        view.forAuthor(alice).update(planned, { status: "in_progress" }),
+      ).rejects.toMatchObject({
+        code: "invalid-input",
+        message: expect.stringMatching(/approved plan/),
+      });
+      await expect(view.forAuthor(alice).update(note, { status: "todo" })).rejects.toMatchObject({
+        code: "invalid-input",
+        message: expect.stringMatching(/Choose a project first/),
+      });
+      await expect(
+        opsView.forAuthor(ops).update(own, { projectId: site.id }),
+      ).rejects.toMatchObject({ code: "invalid-input" });
+
+      expect(
+        await provider.forAuthor(ops).update(note, { status: "in_progress", projectId: site.id }),
+      ).toMatchObject({ status: "in_progress", projectId: site.id });
+      expect(await view.forAuthor(alice).update(own, { status: "cancelled" })).toMatchObject({
+        status: "cancelled",
+        personal: true,
+      });
+      // Its plan was never approved, so Shohin reopens it into Planning.
+      await view.forAuthor(alice).update(planned, { status: "cancelled" });
+      expect(await view.forAuthor(alice).update(planned, { status: "todo" })).toMatchObject({
+        status: "backlog",
+      });
     });
 
     it("shows an agent with no person only the unowned tasks it holds", async () => {
