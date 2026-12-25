@@ -325,9 +325,8 @@ if (baseUrl && shohinDir && databaseUrl) {
         code: "invalid-input",
         message: expect.stringMatching(/Choose a project first/),
       });
-      await expect(
-        opsView.forAuthor(ops).update(own, { projectId: site.id }),
-      ).rejects.toMatchObject({ code: "invalid-input" });
+      expect(await opsView.get(own)).toBeNull();
+      expect(await opsView.forAuthor(ops).update(own, { title: "Seen" })).toBeNull();
 
       const plannedNote = await make("add_to_inbox", { title: "Pick a venue", personal: false });
       const toPlanning = await call(env.SHOHIN_ALICE ?? "", "transition_task", {

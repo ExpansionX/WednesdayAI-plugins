@@ -112,8 +112,9 @@ their ids.
   offers the other six and refuses `blocked`. The provider walks Shohin's allowed transitions.
 - **Inbox and Planning.** Opened by id, a Shohin task in its Inbox or in Planning shows as
   `backlog`. Shohin leaves both out of lists, so Tasks doesn't list them, not even under `backlog`.
-  An Inbox task has no project; give it one to start it. A task in Planning starts once its plan is
-  approved in Shohin, or a person starts it there.
+  An Inbox task has no project; give it one to start it. A note in a person's own Inbox opens for
+  them alone, never for their agents. A task in Planning starts once its plan is approved in Shohin,
+  or a person starts it there.
 - **Signing off.** In Shohin an AI member can't mark work done unless it is a supervisor, and never
   its own (its ADR-0032). An agent that tries gets Shohin's reason, and the task stays at the last
   stage Shohin allowed, usually in review, for a person to finish. A task an agent creates as done
