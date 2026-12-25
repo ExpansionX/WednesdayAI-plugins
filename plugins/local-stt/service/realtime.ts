@@ -1,4 +1,4 @@
-import type { Engine, Vad, VadStream } from "./engine.ts";
+import type { Engine, TranscribeRequest, Vad, VadStream } from "./engine.ts";
 import { PauseSegmenter, type SegmentEvent } from "./segmenter.ts";
 import { joinSameVoice, splitByVoice, type VoiceSegment } from "./speakers.ts";
 import type { KnownVoice, VoicePrint } from "./voiceprint.ts";
@@ -10,9 +10,10 @@ import type { KnownVoice, VoicePrint } from "./voiceprint.ts";
  * turn's lines in order, each `{text, match: "known"|"other"|"unsure", voiceId?}`. The service
  * keeps none of it past the connection. The service answers with JSON:
  * - `speech_start`: the speaker started (VAD).
- * - `partial` `{text}`: the text so far in this turn (manual mode: the whole take).
+ * - `partial` `{text}`: the text so far in this turn (manual mode: the whole take). In `vad` mode
+ *   it also comes while the speaker is still talking, and its last words can still change.
  * - `transcript` `{text}` then `end_of_turn` `{text}`: a finished turn. In `vad` mode at each
- *   pause (Voice); in `manual` mode once, after `commit` (Dictate).
+ *   pause (Voice), with empty text when the speech held no words; in `manual` mode once, after `commit` (Dictate).
  * - `done`, after `commit` once everything is decoded; then the service closes the socket.
  * - `error` `{message}`.
  */
@@ -27,6 +28,8 @@ export type RealtimeParams = {
 };
 
 const MAX_VOICES = 20;
+// Further behind than this, catching up matters more than words for an unfinished phrase.
+const MAX_INTERIM_BACKLOG_SECONDS = 0.5;
 
 /** The usable voices of a `voices` message; null when it is malformed. */
 export function knownVoices(message: unknown): KnownVoice[] | null {
@@ -90,6 +93,7 @@ export class RealtimeStream {
   /** Set once the client asked who is speaking; `print` is null when the voice model won't load. */
   private speakers: { voices: KnownVoice[]; print: VoicePrint | null } | undefined;
   private heardAudio = false;
+  private waitingSamples = 0;
   private committed = false;
   private closed = false;
   private readonly socket: RealtimeSocket;
@@ -162,7 +166,9 @@ export class RealtimeStream {
     }
     this.heardAudio = true;
     const samples = pcm16ToFloat(data);
+    this.waitingSamples += samples.length;
     this.enqueue(async () => {
+      this.waitingSamples -= samples.length;
       this.segmenter.push(samples);
       const { probs } = await this.vad.streamFeed(samples);
       await this.handle(this.segmenter.score(probs));
@@ -216,15 +222,42 @@ export class RealtimeStream {
         this.send({ type: "speech_start" });
         continue;
       }
+      if (event.kind === "interim") {
+        await this.interim(event.samples);
+        continue;
+      }
       const text = event.samples.length === 0 ? "" : await this.decode(event.samples, event.speech);
       if (text) {
         this.turn.push(text);
         this.send({ type: "partial", text: this.text() });
       }
-      if (event.pause && this.params.mode === "vad" && this.turn.length > 0) {
+      if (event.pause && this.params.mode === "vad") {
+        // Also with no words: `speech_start` went out, and Voice waits for the turn it opened.
         this.endTurn();
       }
     }
+  }
+
+  private async interim(samples: Float32Array): Promise<void> {
+    if (
+      this.params.mode !== "vad" ||
+      this.committed ||
+      this.waitingSamples > MAX_INTERIM_BACKLOG_SECONDS * this.engine.sampleRate
+    ) {
+      return;
+    }
+    const text = await this.engine.transcribe(this.request(samples));
+    if (text) {
+      this.send({ type: "partial", text: [...this.turn, text].join(" ") });
+    }
+  }
+
+  private request(samples: Float32Array): TranscribeRequest {
+    return {
+      samples,
+      ...(this.params.language ? { language: this.params.language } : {}),
+      vocabulary: this.params.vocabulary,
+    };
   }
 
   private endTurn(): void {
@@ -239,11 +272,7 @@ export class RealtimeStream {
   }
 
   private async decode(samples: Float32Array, speech: boolean[]): Promise<string> {
-    const req = {
-      samples,
-      ...(this.params.language ? { language: this.params.language } : {}),
-      vocabulary: this.params.vocabulary,
-    };
+    const req = this.request(samples);
     if (!this.speakers) {
       return this.engine.transcribe(req);
     }
