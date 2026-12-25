@@ -114,8 +114,10 @@ their ids.
   `backlog`. Shohin leaves both out of lists, so Tasks doesn't list them, not even under `backlog`.
   An Inbox task has no project; give it one to start it. A task in Planning starts once its plan is
   approved in Shohin, or a person starts it there.
-- **Signing off.** Shohin never lets an AI member finish its own work (its ADR-0032). An agent that
-  marks its own task done gets Shohin's reason, and the task waits in review for someone else.
+- **Signing off.** In Shohin an AI member can't mark work done unless it is a supervisor, and never
+  its own (its ADR-0032). An agent that tries gets Shohin's reason, and the task stays at the last
+  stage Shohin allowed, usually in review, for a person to finish. A task an agent creates as done
+  is saved at that stage instead, with a warning in the gateway log.
 - **Statuses from a newer Shohin.** A task with a status this version doesn't know is left out of
   lists, with one warning in the gateway log. Opening or changing it fails and names the status.
 - **Epics, subtasks and time** stay Shohin features.

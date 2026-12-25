@@ -496,6 +496,7 @@ describe("todos-shohin provider", () => {
       createdBy: { kind: "operator" },
     });
     expect([created, todo.status]).toEqual([true, "in_review"]);
+    expect(own.warn.mock.calls[0]?.[0]).toContain("someone else checks it");
     await expect(own.provider.update("t1", { status: "done" })).rejects.toMatchObject({
       code: "invalid-input",
       message: expect.stringContaining("someone else checks it"),
@@ -551,6 +552,12 @@ describe("todos-shohin provider", () => {
       expect(await moved({ ...inbox, status: "planning" })).toEqual([
         ["move_task", { taskId: "t1", projectId: "p1", status: "planning" }],
       ]);
+    });
+
+    it("moves and starts a planned Inbox task in one call, so a refusal moves nothing", async () => {
+      const { provider, changes } = fakeShohin({ ...inbox, status: "planning" });
+      await provider.update("t1", { status: "todo", projectId: "p1" });
+      expect(changes()).toEqual([["move_task", { taskId: "t1", projectId: "p1", status: "todo" }]]);
     });
 
     it("leaves an Inbox task where it is when asked for no project", async () => {

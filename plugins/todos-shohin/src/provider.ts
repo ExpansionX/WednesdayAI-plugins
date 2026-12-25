@@ -589,8 +589,11 @@ export function createShohinTodoProvider(params: {
         // Shohin starts an Inbox task only once it has a project, so that move comes first. An
         // `inbox` status can't enter a project; "no project" leaves the task where it is.
         if (task.inbox && patch.projectId) {
-          if (status === "inbox") {
-            status = target === undefined || target === "cancelled" ? "backlog" : "todo";
+          if (target !== undefined && target !== "cancelled" && !isShohinTerminal(status)) {
+            // In one call, so a refused start (no approved plan) leaves it in the Inbox.
+            status = "todo";
+          } else if (status === "inbox") {
+            status = "backlog";
           }
           await run(token, "move_task", { taskId: id, projectId: patch.projectId, status });
         }
@@ -718,6 +721,9 @@ export function createShohinTodoProvider(params: {
           if (!(error instanceof TodoError && error.code === "invalid-input")) {
             throw error;
           }
+          params.warn?.(
+            `todos-shohin: created ${createdTask.id}, not yet ${target}: ${error.message}`,
+          );
         }
         const fresh = target === createdTask.status ? createdTask : await getTask(createdTask.id);
         return { todo: await toTodo(fresh ?? createdTask, personal), created: true };

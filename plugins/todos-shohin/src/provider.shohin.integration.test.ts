@@ -329,6 +329,17 @@ if (baseUrl && shohinDir && databaseUrl) {
         opsView.forAuthor(ops).update(own, { projectId: site.id }),
       ).rejects.toMatchObject({ code: "invalid-input" });
 
+      const plannedNote = await make("add_to_inbox", { title: "Pick a venue", personal: false });
+      const toPlanning = await call(env.SHOHIN_ALICE ?? "", "transition_task", {
+        taskId: plannedNote,
+        status: "planning",
+      });
+      expect(toPlanning.ok).toBe(true);
+      await expect(
+        view.forAuthor(alice).update(plannedNote, { status: "todo", projectId: site.id }),
+      ).rejects.toMatchObject({ code: "invalid-input" });
+      expect(await view.get(plannedNote)).not.toHaveProperty("projectId");
+
       expect(
         await provider.forAuthor(ops).update(note, { status: "in_progress", projectId: site.id }),
       ).toMatchObject({ status: "in_progress", projectId: site.id });
