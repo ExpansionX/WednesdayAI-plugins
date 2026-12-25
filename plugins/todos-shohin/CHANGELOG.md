@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0 (2026-12-25)
+
+## What's Changed
+* fix(local-stt): send words while the speaker is still talking by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/41
+* chore(main): release local-stt 1.1.0 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/36
+* feat(todos-shohin): open Shohin's Inbox and Planning tasks, and keep lists working on an unknown status by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/42
+* fix(todos-shohin): keep a person's own Inbox from their agents by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/44
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.4.0...todos-shohin-v1.5.0
+
 ## 1.4.0 (2026-12-24)
 
 ## What's Changed
