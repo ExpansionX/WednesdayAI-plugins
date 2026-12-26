@@ -111,12 +111,17 @@
 
   <h2>2. Talk together</h2>
   <p>
-    Chat as you normally would. Click any line that has the wrong person. Pause for a second and the
+    Chat as you normally would. Tap any line that has the wrong person. Pause for a second and the
     lines appear.
   </p>
   <p><button id="talk" disabled>Start listening</button> <span id="tally"></span></p>
+  <p>
+    Or choose a home video or recording with both of you talking. A few minutes at most works best.
+    <input id="video" type="file" accept="video/*,audio/*" disabled />
+  </p>
+  <p id="progress"></p>
   <ol id="lines"></ol>
-  <p>Nothing you say here is recorded or leaves this computer.</p>
+  <p>Nothing you say here is recorded or leaves your own network.</p>
 
   <script type="module">
     const $ = (id) => document.getElementById(id);
@@ -135,6 +140,7 @@
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       const ctx = new AudioContext({ sampleRate: 16000 });
+      await ctx.resume();
       await ctx.audioWorklet.addModule(
         URL.createObjectURL(new Blob([worklet], { type: "text/javascript" })),
       );
@@ -151,6 +157,7 @@
       $("hint").textContent =
         `Saved until you stop the try-out: ${voices.join(", ")}. You can add another grown-up.`;
       $("talk").disabled = false;
+      $("video").disabled = false;
     };
 
     const waiting = setInterval(async () => {
@@ -207,42 +214,108 @@
       $("tally").textContent = all ? `${all} lines, ${wrong} wrong` : "";
     };
     const labels = { other: "Someone else", unsure: "Not sure" };
+    const show = (lines) => {
+      for (const line of lines) {
+        const li = document.createElement("li");
+        li.className = line.match;
+        const who = document.createElement("b");
+        who.textContent = line.voiceId ?? labels[line.match];
+        const text = document.createElement("span");
+        text.textContent = line.text;
+        li.append(who, text);
+        li.onclick = () => {
+          li.classList.toggle("wrong");
+          tally();
+        };
+        $("lines").prepend(li);
+      }
+      tally();
+    };
+    const send = async (id, body) => {
+      const res = await fetch(`/audio?id=${id}`, { method: "POST", body });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { lines } = await res.json();
+      show(lines);
+    };
+
+    const RATE = 16000;
+    $("video").onchange = async () => {
+      const [file] = $("video").files;
+      if (!file) return;
+      $("video").disabled = true;
+      $("lines").replaceChildren();
+      tally();
+      try {
+        $("progress").textContent = "Opening it…";
+        const ctx = new OfflineAudioContext(1, 1, RATE);
+        const sound = await ctx.decodeAudioData(await file.arrayBuffer()).catch(() => null);
+        if (!sound) {
+          $("progress").textContent =
+            "This browser can't read the sound in that file. Try another.";
+          return;
+        }
+        const channels = Array.from({ length: sound.numberOfChannels }, (_, c) =>
+          sound.getChannelData(c),
+        );
+        const id = crypto.randomUUID();
+        // Two seconds of quiet at the end finish the last line.
+        for (let at = 0; at < sound.length + 2 * RATE; at += RATE) {
+          const second = Int16Array.from({ length: RATE }, (_, i) => {
+            const mixed = channels.reduce((sum, c) => sum + (c[at + i] ?? 0), 0) / channels.length;
+            return Math.max(-1, Math.min(1, mixed)) * 32767;
+          });
+          await send(id, second);
+          const part = Math.min(100, Math.round((100 * at) / sound.length));
+          $("progress").textContent = `Listening to it: ${part}%`;
+        }
+        // The service may still be working through what was sent.
+        for (let quiet = 0; quiet < 10; quiet++) {
+          const before = document.querySelectorAll("li").length;
+          await new Promise((done) => setTimeout(done, 1000));
+          await send(id, new Blob());
+          if (document.querySelectorAll("li").length > before) quiet = 0;
+        }
+        $("progress").textContent = "Finished.";
+      } catch {
+        $("progress").textContent = "Lost the computer. Check it's still running, then try again.";
+      } finally {
+        $("video").disabled = false;
+        $("video").value = "";
+      }
+    };
+
     let stopTalking;
     $("talk").onclick = async () => {
       if (stopTalking) {
         stopTalking();
         return;
       }
-      const ws = new WebSocket(`ws://${location.host}/live`);
+      const id = crypto.randomUUID();
+      let waitingAudio = [];
       let stopMic;
+      let busy = false;
+      const sending = setInterval(async () => {
+        if (busy || waitingAudio.length === 0) return;
+        busy = true;
+        const body = new Blob(waitingAudio);
+        waitingAudio = [];
+        try {
+          await send(id, body);
+        } catch {
+          stopTalking?.();
+          $("tally").textContent = "Lost the computer. Check it's still running, then start again.";
+        }
+        busy = false;
+      }, 200);
       stopTalking = () => {
+        clearInterval(sending);
         stopMic?.();
-        ws.close();
         stopTalking = undefined;
         $("talk").textContent = "Start listening";
       };
-      ws.onclose = () => stopTalking?.();
-      ws.onmessage = (e) => {
-        const message = JSON.parse(e.data);
-        for (const line of message.lines ?? []) {
-          const li = document.createElement("li");
-          li.className = line.match;
-          const who = document.createElement("b");
-          who.textContent = line.voiceId ?? labels[line.match];
-          const text = document.createElement("span");
-          text.textContent = line.text;
-          li.append(who, text);
-          li.onclick = () => {
-            li.classList.toggle("wrong");
-            tally();
-          };
-          $("lines").prepend(li);
-        }
-        tally();
-      };
       $("talk").textContent = "Stop listening";
       try {
-        stopMic = await microphone((audio) => ws.readyState === 1 && ws.send(audio));
+        stopMic = await microphone((audio) => waitingAudio.push(audio));
       } catch {
         stopTalking();
         $("tally").textContent = "The browser needs permission to use the microphone.";
