@@ -35,6 +35,7 @@ export type FakeShohin = Awaited<ReturnType<typeof startFakeShohin>>;
 
 export async function startFakeShohin(token = "shn_monday") {
   const starts = new Map<string, FakeStart>();
+  const tokens = new Set<string>();
   const calls: Call[] = [];
   /** Answers to give instead of the real one, by call name; used once each. */
   const instead: Array<{
@@ -134,6 +135,7 @@ export async function startFakeShohin(token = "shn_monday") {
       body,
       ...(typeof runKey === "string" ? { runKey } : {}),
     });
+    tokens.add(request.headers.authorization ?? "");
     if (request.headers.authorization !== `Bearer ${token}`) {
       reply(401, { error: "no", code: "UNAUTHORIZED" });
       return;
@@ -232,6 +234,8 @@ export async function startFakeShohin(token = "shn_monday") {
     /** The bodies sent to one call, in order. */
     sent: (call: string) =>
       calls.filter((entry) => entry.path.endsWith(`/${call}`)).map((entry) => entry.body),
+    /** Every token that was used, the refused ones too. */
+    tokens,
     lists: () =>
       calls.filter((entry) => entry.path === "/api/mcp/starts").map((entry) => entry.body),
     async close() {

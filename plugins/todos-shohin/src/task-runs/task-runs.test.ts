@@ -69,7 +69,7 @@ beforeEach(async () => {
   };
   info.mockClear();
   warn.mockClear();
-  env = { MAIN: "shn_monday", SVC: "shn_service", ALICE: "shn_alice" };
+  env = { MAIN: "shn_monday", SVC: "shn_service", ALICE: "shn_alice", OPS: "shn_ops" };
 });
 
 afterEach(async () => {
@@ -116,7 +116,11 @@ function startPoller(options: { pollMs?: number; runner?: RunOwnTask } = {}) {
       alice: { email: "alice@example.test", tokenEnv: "ALICE" },
       bob: { email: "bob@example.test", tokenEnv: "ALICE" },
     },
-    agents: { main: { email: "monday@example.test", tokenEnv: "MAIN" } },
+    agents: {
+      main: { email: "monday@example.test", tokenEnv: "MAIN" },
+      // Has its own Shohin token for ordinary task work, but no task runs.
+      ops: { email: "ops@example.test", tokenEnv: "OPS" },
+    },
   });
   poller = createTaskRunPoller({
     shohin: config,
@@ -186,6 +190,32 @@ describe("who may start what", () => {
     expect(shohin.lists()).toEqual([
       expect.objectContaining({ accepting: false, webAccepting: false }),
     ]);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("only ever says yes for the agent that was allowed", async () => {
+    const start = shohin.add();
+    startPoller();
+    await until(() => start.status === "finished" && shohin.lists().length > 5);
+    expect(shohin.lists().every((list) => list.accepting === true)).toBe(true);
+    // `ops` never asks Shohin for starts at all, so no button can show for it.
+    expect([...shohin.tokens]).toEqual(["Bearer shn_monday"]);
+    expect(runs.every((run) => run.agentId === "main")).toBe(true);
+  });
+
+  it.each([
+    ["no grant", {}],
+    ["nobody", { ownTaskRuns: { people: {}, sealedAgents: ["research"] } }],
+    ["no agent", { ownTaskRuns: { people: { alice: [] }, sealedAgents: ["research"] } }],
+    ["wildcards", { ownTaskRuns: { people: { "*": ["main"], alice: ["*"] } } }],
+    ["a person Shohin's settings don't name", { ownTaskRuns: { people: { sam: ["main"] } } }],
+  ])("never says yes when the grant names %s", async (_name, grants) => {
+    entry.grants = grants;
+    const start = shohin.add();
+    startPoller();
+    await new Promise((done) => setTimeout(done, 80));
+    expect(shohin.lists().filter((list) => list.accepting !== false)).toEqual([]);
+    expect(start.status).toBe("ready");
     expect(runs).toHaveLength(0);
   });
 
