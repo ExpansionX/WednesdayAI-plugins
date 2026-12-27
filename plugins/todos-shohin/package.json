@@ -13,7 +13,8 @@
     "openclaw.plugin.json",
     "README.md",
     "src",
-    "!**/*.test.ts"
+    "!**/*.test.ts",
+    "!**/*.test-support.ts"
   ],
   "type": "module",
   "publishConfig": {

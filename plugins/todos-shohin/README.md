@@ -53,6 +53,7 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 | `people.<person>`                | Each person key from your identity links, with their Shohin email and the env var holding their Shohin API token.                                                                                           |
 | `people.<person>.personalAgents` | Optional. Agent ids that may see and change this person's Shohin personal projects while helping them. Unset: only the person sees them, in the Tasks panel. Needs SDK contract 2.93.                       |
 | `agents.<agentId>`               | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                           |
+| `taskRuns`                       | Optional. Lets an agent work on a personal task its owner started; see below.                                                                                                                               |
 | `defaultProjectId`               | Optional. The Shohin project for tasks created without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member.                                                          |
 | `timeoutMs`                      | Optional. Per request, default 15000.                                                                                                                                                                       |
 
@@ -80,6 +81,46 @@ command replaces its token under the same variable name. It never moves an agent
 Restart the gateway afterwards. Adding a new agent changes the config, so a gateway with automatic
 reload restarts by itself. Older tokens keep working until they are revoked, and the command lists
 their ids.
+
+## Let an agent work on a task its owner started
+
+A person can press Start on their own personal task in Shohin, and the agent it is assigned to reads
+it, may ask a question, and hands in a report. It needs WednesdayAI with SDK contract 2.118 and a
+Shohin with started tasks. It is off until you add both parts below:
+
+```json
+{
+  "plugins": {
+    "entries": {
+      "todos-shohin": {
+        "config": {
+          "taskRuns": { "enabled": true, "web": true, "memoryTools": ["unified_recall"] }
+        },
+        "grants": {
+          "ownTaskRuns": { "people": { "alice": ["main"] }, "sealedAgents": ["research"] }
+        }
+      }
+    }
+  }
+}
+```
+
+- **Who.** `grants.ownTaskRuns.people` names each person and the agents that may work on their tasks.
+  Both need an entry under `people` and `agents`. A start from anyone else is refused.
+- **What it can do.** Read that one task and its PDFs, use the `memoryTools` you list, write short
+  notes, ask the owner, and hand in one report. Pictures and scans are named as not read.
+- **The web.** With `web` on, the agent can suggest questions. The owner approves the exact words in
+  Shohin, and the first of `sealedAgents` looks them up in a separate run that gets only those words:
+  no name, task, file or memory. The web and private data are never in the same run.
+- **Checked sources.** The plugin looks up each quote on the page the report names and marks it as not
+  confirmed when it isn't there. A link that wasn't opened is never sent.
+- **Limits.** One start at a time. Ten minutes to read or write, twenty for the web. `maxPerDay` caps
+  the new work an agent takes on a day; unset means no limit.
+- **Stopping.** Stop in Shohin, `enabled: false` or a gateway restart ends the run. A run is never
+  started again by itself. `web: false` ends only the web research.
+- **Finding a fault.** Each part (read, research, write) has a line in
+  `<state dir>/todos-shohin/task-runs/runs.jsonl` with how it ended, how long it took and which tools
+  it used, but no task text. Web answers are kept next to it for 7 days. Files stay in memory only.
 
 ## How Shohin maps onto Tasks
 

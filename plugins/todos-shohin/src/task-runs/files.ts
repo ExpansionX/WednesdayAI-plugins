@@ -1,0 +1,132 @@
+import { createHash } from "node:crypto";
+import type { StartsClient, TaskFile } from "./starts-client.ts";
+
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_FILES = 20;
+const PAGES_PER_READ = 20;
+const MAX_PAGES = 400;
+
+export type PdfPage = { page: number; text: string };
+
+/** Reads some pages of a PDF. `pageCount` counts every page in the file. */
+export type ReadPdf = (
+  buffer: Buffer,
+  pageNumbers: number[],
+) => Promise<{ pages: PdfPage[]; pageCount: number }>;
+
+export type OpenedFile = {
+  /** What the agent calls it: f1, f2, … */
+  ref: string;
+  fileId: string;
+  name: string;
+  pages: PdfPage[];
+  readAt: string;
+};
+
+export type OpenedFiles = { files: OpenedFile[]; notRead: string[] };
+
+const range = (from: number, to: number) =>
+  Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => from + index);
+
+/** File names come from people and go into prompts and reports: one short plain line. */
+export function cleanName(name: string): string {
+  return (
+    name
+      .replace(/[\p{Cc}<>]+/gu, " ")
+      .trim()
+      .slice(0, 120) || "file"
+  );
+}
+
+async function readAllPages(buffer: Buffer, readPdf: ReadPdf, signal: AbortSignal) {
+  const pages: PdfPage[] = [];
+  let pageCount = 1;
+  for (let from = 1; from <= Math.min(pageCount, MAX_PAGES); from += PAGES_PER_READ) {
+    signal.throwIfAborted();
+    const part = await readPdf(buffer, range(from, from + PAGES_PER_READ - 1));
+    pageCount = part.pageCount;
+    pages.push(...part.pages);
+  }
+  return { pages, pageCount };
+}
+
+/**
+ * Opens the task's PDFs in memory; nothing is written to disk. A file that can't be read never stops
+ * the run: it is named in `notRead`, so the report says so.
+ */
+export async function openFiles(params: {
+  client: StartsClient;
+  startId: string;
+  runKey: string;
+  files: TaskFile[];
+  readPdf: ReadPdf;
+  signal: AbortSignal;
+}): Promise<OpenedFiles> {
+  const opened: OpenedFile[] = [];
+  const notRead: string[] = [];
+  for (const [index, file] of params.files.entries()) {
+    const name = cleanName(file.name);
+    const skip = (why: string) => notRead.push(`${name}: ${why}`);
+    if (index >= MAX_FILES) {
+      skip(`only the first ${MAX_FILES} files are read`);
+      continue;
+    }
+    if (file.type !== "application/pdf") {
+      skip("I can only read PDFs for now");
+      continue;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      skip("larger than 10 MB");
+      continue;
+    }
+    params.signal.throwIfAborted();
+    try {
+      const buffer = await params.client.file(
+        params.startId,
+        params.runKey,
+        file.id,
+        MAX_FILE_BYTES,
+        params.signal,
+      );
+      const sha256 = createHash("sha256").update(buffer).digest("hex");
+      if (buffer.length !== file.size || sha256 !== file.sha256) {
+        skip("it didn't arrive whole");
+        continue;
+      }
+      if (!buffer.subarray(0, 1024).includes("%PDF-")) {
+        skip("it isn't really a PDF");
+        continue;
+      }
+      const { pages, pageCount } = await readAllPages(buffer, params.readPdf, params.signal);
+      if (!pages.some((page) => page.text.trim())) {
+        skip("it has no readable text, so it may be a scan");
+        continue;
+      }
+      if (pageCount > MAX_PAGES) {
+        skip(`only the first ${MAX_PAGES} of ${pageCount} pages were read`);
+      }
+      const blank = pages.filter((page) => !page.text.trim()).length;
+      if (blank > 0) {
+        skip(`${blank} ${blank === 1 ? "page has" : "pages have"} no readable text`);
+      }
+      opened.push({
+        ref: `f${opened.length + 1}`,
+        fileId: file.id,
+        name,
+        pages,
+        readAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      params.signal.throwIfAborted();
+      if (isStartOver(error)) {
+        throw error;
+      }
+      skip("it couldn't be opened, so it may be locked or damaged");
+    }
+  }
+  return { files: opened, notRead };
+}
+
+function isStartOver(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "over" in error && error.over === true;
+}

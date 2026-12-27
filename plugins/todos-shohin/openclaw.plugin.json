@@ -46,6 +46,19 @@
           }
         }
       },
+      "taskRuns": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "web": { "type": "boolean" },
+          "memoryTools": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["unified_recall", "memory_search"] }
+          },
+          "maxPerDay": { "type": "integer", "minimum": 1 }
+        }
+      },
       "defaultProjectId": { "type": "string" },
       "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 120000 }
     }
@@ -66,6 +79,10 @@
     "agents": {
       "label": "Agents",
       "help": "Per agent id: its Shohin AI member's email and the env var holding its shn_ user token. The agent then writes as itself, and tasks can be assigned to it. Agents not listed here use the service member."
+    },
+    "taskRuns": {
+      "label": "Work on started tasks",
+      "help": "Lets an agent work on a personal task when its owner starts it in Shohin. Off unless enabled is true and the ownTaskRuns grant names the person and the agent. web: also look up questions the owner approved. memoryTools: read-only memory tools the agent may use. maxPerDay: new pieces of work an agent takes on a day; unset means no limit."
     },
     "defaultProjectId": {
       "label": "Default project",
