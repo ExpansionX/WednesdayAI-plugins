@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { openFiles, type OpenedFiles, type ReadPdf } from "./files.ts";
 import { researchPrompt, taskPrompt } from "./prompts.ts";
 import { fingerprint, type Research, type RunRecords, type WebPage } from "./records.ts";
-import { withoutMarkdown } from "./quotes.ts";
+import { PAGE_CHARS, withoutMarkdown } from "./quotes.ts";
 import { retrying } from "./retry.ts";
 import type { TaskRunSettings } from "./settings.ts";
 import {
@@ -65,7 +65,6 @@ export type RunDeps = {
 type StopReason = "over" | "lost" | "switched-off";
 
 const MAX_RESEARCH_PAGES = 40;
-const MAX_PAGE_CHARS = 200_000;
 const MAX_ANSWER_CHARS = 30_000;
 
 /** Errors can quote private text, so a log line gets only their kind. */
@@ -136,7 +135,7 @@ function openedPages(call: ToolCallEnd): WebPage[] {
     return [];
   }
   const text =
-    typeof details.text === "string" ? withoutMarkdown(details.text.slice(0, MAX_PAGE_CHARS)) : "";
+    typeof details.text === "string" ? withoutMarkdown(details.text.slice(0, PAGE_CHARS)) : "";
   const readAt =
     typeof details.fetchedAt === "string" ? details.fetchedAt : new Date().toISOString();
   const urls = [details.finalUrl, details.url].filter(

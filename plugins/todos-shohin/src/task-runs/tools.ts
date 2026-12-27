@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AnyAgentTool } from "wednesdayai/plugin-sdk";
-import { PAGE_CHARS, type OpenedFiles } from "./files.ts";
-import { hasAddress } from "./quotes.ts";
+import type { OpenedFiles } from "./files.ts";
+import { hasAddress, PAGE_CHARS } from "./quotes.ts";
 import { buildReport, type ReportContext } from "./report.ts";
 import { isRecord, StartRefusedError, type OwnerQuestion } from "./starts-client.ts";
 

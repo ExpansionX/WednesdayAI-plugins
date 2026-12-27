@@ -1,5 +1,5 @@
 import type { OpenedFiles } from "./files.ts";
-import { hasAddress, hasQuote, withoutMarkdown } from "./quotes.ts";
+import { hasAddress, quoteFinder, withoutMarkdown } from "./quotes.ts";
 import type { Research } from "./records.ts";
 import { isRecord } from "./starts-client.ts";
 
@@ -38,6 +38,8 @@ const TEXT = 500;
 const LONG = 2000;
 const QUOTE = 1000;
 const MAX_BYTES = 200 * 1024;
+/** Looking up quotes never holds the gateway longer than this. Ordinary reports take far less. */
+const CHECK_MS = 1000;
 
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
@@ -55,6 +57,8 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
   const input = isRecord(draft) ? draft : {};
   const mustFix: string[] = [];
   const unconfirmed: string[] = [];
+  const deadline = performance.now() + CHECK_MS;
+  const inTime = () => performance.now() < deadline;
 
   const text = (value: unknown, where: string, max: number, required = true) => {
     const found = typeof value === "string" ? value.trim() : "";
@@ -81,7 +85,8 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
   const sources = many(input.sources, "sources", 60).flatMap((entry, index): ReportSource[] => {
     const raw = isRecord(entry) ? entry : {};
     const id = text(raw.id, `sources[${index}].id`, 40);
-    const quote = text(raw.quote, `source ${id} quote`, QUOTE, false);
+    // Too long is already in `mustFix`; the cut only keeps the look-up quick.
+    const quote = text(raw.quote, `source ${id} quote`, QUOTE, false).slice(0, QUOTE);
     const clause = text(raw.clause, `source ${id} clause`, TEXT, false);
     const shared = { id, ...(quote ? { quote } : {}), ...(clause ? { clause } : {}) };
 
@@ -92,9 +97,10 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
         return [];
       }
       const page = file.pages.find((candidate) => candidate.page === raw.page);
-      const confirmed = Boolean(page && quote && hasQuote(page.text, quote));
+      const isOn = quoteFinder(quote);
+      const confirmed = Boolean(page && inTime() && isOn(page));
       if (!confirmed) {
-        const elsewhere = quote && file.pages.find((other) => hasQuote(other.text, quote));
+        const elsewhere = quote && file.pages.find((other) => inTime() && isOn(other));
         unconfirmed.push(
           !quote
             ? `source ${id} has no quote`
@@ -124,7 +130,7 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
       mustFix.push(`source ${id} is not a file on this task or a web page that was opened`);
       return [];
     }
-    const confirmed = Boolean(quote && hasQuote(page.text, withoutMarkdown(quote)));
+    const confirmed = Boolean(quote && inTime() && quoteFinder(withoutMarkdown(quote))(page));
     if (!confirmed) {
       unconfirmed.push(
         quote ? `source ${id}: these words are not on that page` : `source ${id} has no quote`,

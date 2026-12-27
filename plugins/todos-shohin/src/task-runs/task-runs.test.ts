@@ -381,7 +381,26 @@ describe("reading and writing", () => {
     startPoller();
     await until(() => start.status === "finished");
     expect(shohin.sent("report")[0].report).toMatchObject({
-      notChecked: ["long.pdf: page 1 is very long, so only its first part was read"],
+      notChecked: ["long.pdf: 1 very long page was read only in part"],
+    });
+  });
+
+  it("stops reading at a set amount of text, and says where", async () => {
+    const pages = Array.from({ length: 60 }, () => "long words ".repeat(6000)).join("\f");
+    const start = shohin.add({
+      files: [
+        { id: "a", name: "a.pdf", type: "application/pdf", body: Buffer.from(PDF + pages) },
+        { id: "b", name: "b.pdf", type: "application/pdf", body: Buffer.from(`${PDF}short`) },
+      ],
+    });
+    startPoller();
+    await until(() => start.status === "finished");
+    expect(shohin.sent("report")[0].report).toMatchObject({
+      notChecked: [
+        "a.pdf: the files are very long, so only the first 50 pages of this one were read",
+        "a.pdf: 50 very long pages were read only in part",
+        "b.pdf: the files are very long, so this one was not read",
+      ],
     });
   });
 

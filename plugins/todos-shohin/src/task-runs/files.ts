@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { PAGE_CHARS, preparePage } from "./quotes.ts";
 import { retrying } from "./retry.ts";
 import { StartRefusedError, type StartsClient, type TaskFile } from "./starts-client.ts";
 
@@ -6,8 +8,8 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_FILES = 20;
 const PAGES_PER_READ = 20;
 const MAX_PAGES = 400;
-/** What one page, and one answer of `task_read_file`, may hold. */
-export const PAGE_CHARS = 60_000;
+/** The text of all files together. A thousand full pages of print are about this long. */
+const MAX_TEXT = 3_000_000;
 
 export type PdfPage = { page: number; text: string };
 
@@ -41,16 +43,30 @@ export function cleanName(name: string): string {
   );
 }
 
-async function readAllPages(buffer: Buffer, readPdf: ReadPdf, signal: AbortSignal) {
+/** Reads until `room` characters are used, so that a huge file is never held whole. */
+async function readPages(buffer: Buffer, readPdf: ReadPdf, room: number, signal: AbortSignal) {
   const pages: PdfPage[] = [];
   let pageCount = 1;
+  let cut = 0;
   for (let from = 1; from <= Math.min(pageCount, MAX_PAGES); from += PAGES_PER_READ) {
     signal.throwIfAborted();
     const part = await readPdf(buffer, range(from, from + PAGES_PER_READ - 1));
     pageCount = part.pageCount;
-    pages.push(...part.pages);
+    for (const { page, text } of part.pages) {
+      const kept = { page, text: text.slice(0, PAGE_CHARS) };
+      if (kept.text.length > room) {
+        return { pages, pageCount, cut, full: true };
+      }
+      room -= kept.text.length;
+      cut += kept.text.length < text.length ? 1 : 0;
+      pages.push(kept);
+      // Here, page by page, so that checking quotes later never keeps the gateway waiting.
+      preparePage(kept);
+      await nextTurn();
+      signal.throwIfAborted();
+    }
   }
-  return { pages, pageCount };
+  return { pages, pageCount, cut, full: false };
 }
 
 /**
@@ -68,6 +84,7 @@ export async function openFiles(params: {
 }): Promise<OpenedFiles> {
   const opened: OpenedFile[] = [];
   const notRead: string[] = [];
+  let room = MAX_TEXT;
   for (const [index, file] of params.files.entries()) {
     const name = cleanName(file.name);
     const skip = (why: string) => notRead.push(`${name}: ${why}`);
@@ -100,23 +117,34 @@ export async function openFiles(params: {
         skip("it isn't really a PDF");
         continue;
       }
-      const { pages, pageCount } = await readAllPages(buffer, params.readPdf, params.signal);
-      if (!pages.some((page) => page.text.trim())) {
+      const { pages, pageCount, cut, full } = await readPages(
+        buffer,
+        params.readPdf,
+        room,
+        params.signal,
+      );
+      room = full ? 0 : room - pages.reduce((sum, page) => sum + page.text.length, 0);
+      if (full && pages.length === 0) {
+        skip("the files are very long, so this one was not read");
+        continue;
+      }
+      if (!full && !pages.some((page) => page.text.trim())) {
         skip("it has no readable text, so it may be a scan");
         continue;
       }
-      if (pageCount > MAX_PAGES) {
+      if (full) {
+        skip(
+          `the files are very long, so only the first ${pages.length} pages of this one were read`,
+        );
+      } else if (pageCount > MAX_PAGES) {
         skip(`only the first ${MAX_PAGES} of ${pageCount} pages were read`);
       }
       const blank = pages.filter((page) => !page.text.trim()).length;
       if (blank > 0) {
         skip(`${blank} ${blank === 1 ? "page has" : "pages have"} no readable text`);
       }
-      for (const page of pages) {
-        if (page.text.length > PAGE_CHARS) {
-          page.text = page.text.slice(0, PAGE_CHARS);
-          skip(`page ${page.page} is very long, so only its first part was read`);
-        }
+      if (cut > 0) {
+        skip(`${cut} very long ${cut === 1 ? "page was" : "pages were"} read only in part`);
       }
       opened.push({
         ref: `f${opened.length + 1}`,

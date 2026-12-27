@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { hasAddress, hasQuote, withoutMarkdown } from "./quotes.ts";
+import { buildReport } from "./report.ts";
+import { hasAddress, preparePage, quoteFinder, withoutMarkdown } from "./quotes.ts";
+
+const hasQuote = (text: string, quote: string) => quoteFinder(quote)({ text });
 
 describe("hasQuote", () => {
   it.each([
@@ -40,6 +43,7 @@ describe("withoutMarkdown", () => {
   it("leaves the words a reader sees", () => {
     const page = "## Excess\n\n- Read the [Product Guide](https://a.test/g) before you **claim**";
     expect(hasQuote(withoutMarkdown(page), "Read the Product Guide before you claim")).toBe(true);
+    expect(withoutMarkdown("[Product\nGuide](https://a.test/g)")).toBe("Product\nGuide");
     expect(withoutMarkdown("snake_case and 5 * 3")).toContain("snake_case");
   });
 });
@@ -85,6 +89,7 @@ it("stays quick on pages made to be slow", () => {
     "1 ",
     "a-",
     "://",
+    "\ufdfa",
   ]) {
     const page = piece.repeat(100_000);
     withoutMarkdown(page);
@@ -93,3 +98,36 @@ it("stays quick on pages made to be slow", () => {
   }
   expect(performance.now() - started).toBeLessThan(3000);
 });
+
+it("checks a huge report without keeping the gateway busy", () => {
+  const readAt = "2026-01-01T00:00:00.000Z";
+  for (const piece of [
+    "The excess is payable on every claim. ",
+    "1 ",
+    "\ufdfa",
+    "a",
+    "\u0316\u0301",
+    ".",
+  ]) {
+    const text = piece.repeat(Math.ceil(60_000 / piece.length)).slice(0, 60_000);
+    const pages = Array.from({ length: 50 }, (_, index) => ({ page: index + 1, text }));
+    for (const page of pages) {
+      const started = performance.now();
+      preparePage(page);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+    const sources = Array.from({ length: 60 }, (_, index) => ({
+      id: `s${index}`,
+      file: "f1",
+      page: 1,
+      quote: `${piece.repeat(1000).slice(0, 990)}zq`,
+    }));
+    const started = performance.now();
+    const result = buildReport(
+      { summary: "x", sources },
+      { files: { files: [{ ref: "f1", fileId: "a", name: "a.pdf", pages, readAt }], notRead: [] } },
+    );
+    expect(performance.now() - started).toBeLessThan(2500);
+    expect(result.unconfirmed).toHaveLength(60);
+  }
+}, 60_000);
