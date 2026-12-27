@@ -3,6 +3,7 @@ import { registerShohinCli } from "./src/cli.ts";
 import { parseTodosShohinConfig } from "./src/config.ts";
 import { createShohinTodoProvider } from "./src/provider.ts";
 import { createShohinCall } from "./src/shohin-client.ts";
+import { registerTaskRuns } from "./src/task-runs/index.ts";
 
 const plugin = {
   id: "todos-shohin",
@@ -17,6 +18,7 @@ const plugin = {
       createShohinTodoProvider({ config, call, warn: (message) => api.logger.warn(message) }),
     );
     registerShohinCli(api, config);
+    registerTaskRuns(api, config, call);
   },
 };
 

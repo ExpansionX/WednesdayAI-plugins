@@ -605,6 +605,8 @@ describe("todos-shohin plugin", () => {
   it("registers one todos provider from plugin config", () => {
     const registerTodoProvider = vi.fn();
     const registerCli = vi.fn();
+    const registerTool = vi.fn();
+    const registerService = vi.fn();
     plugin.register({
       pluginConfig: {
         baseUrl: "https://shohin.test",
@@ -612,10 +614,15 @@ describe("todos-shohin plugin", () => {
       },
       registerTodoProvider,
       registerCli,
+      registerTool,
+      registerService,
     } as never);
     expect(registerTodoProvider).toHaveBeenCalledTimes(1);
     expect(registerTodoProvider.mock.calls[0]?.[0]).toMatchObject({ id: "todos-shohin" });
     expect(registerCli.mock.calls[0]?.[1]).toEqual({ commands: ["shohin-token"] });
+    expect(registerService).toHaveBeenCalledTimes(1);
+    // An ordinary chat never sees the tools of a started task.
+    expect(registerTool.mock.calls[0]?.[0]({ sessionKey: "agent:main:main" })).toBeNull();
   });
 });
 
