@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isRecord, type FailPart } from "./starts-client.ts";
 
@@ -26,6 +26,8 @@ export type WebPage = { url: string; title: string; text: string; readAt: string
 /** What the sealed helper found. It holds only public pages and answers to approved questions. */
 export type Research = {
   approvalId: string;
+  /** Follow-on work keeps this date, so the 7 days never start again. */
+  foundAt: string;
   questions: string[];
   answer: string;
   pages: WebPage[];
@@ -45,6 +47,7 @@ function isResearch(value: unknown): value is Research {
   return (
     isRecord(value) &&
     typeof value.approvalId === "string" &&
+    typeof value.foundAt === "string" &&
     typeof value.answer === "string" &&
     Array.isArray(value.questions) &&
     Array.isArray(value.pages)
@@ -86,7 +89,9 @@ export function createRunRecords(stateDir: string) {
     },
     async saveResearch(startId: string, research: Research): Promise<void> {
       await mkdir(dir, { recursive: true, mode: 0o700 });
+      const found = new Date(research.foundAt);
       await writeFile(researchFile(startId), JSON.stringify(research), { mode: 0o600 });
+      await utimes(researchFile(startId), found, found);
     },
     async loadResearch(startId: string): Promise<Research | undefined> {
       try {

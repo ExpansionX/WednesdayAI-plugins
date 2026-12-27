@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, utimes } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,6 +50,7 @@ const info = vi.fn((_message: string) => undefined);
 const warn = vi.fn((_message: string) => undefined);
 const log = { info, warn };
 let env: NodeJS.ProcessEnv;
+let ready: boolean;
 
 beforeEach(async () => {
   shohin = await startFakeShohin();
@@ -59,6 +60,7 @@ beforeEach(async () => {
     grants: { ownTaskRuns: { people: { alice: ["main"] }, sealedAgents: ["research"] } },
   };
   runs = [];
+  ready = true;
   script = async (_run, use) => {
     await use("task_submit_report", report());
   };
@@ -121,6 +123,7 @@ function startPoller(options: { pollMs?: number; runner?: RunOwnTask } = {}) {
       ],
     }),
     runOwnTask: options.runner ?? runOwnTask,
+    isReady: async () => ready,
     readPdf,
     records: createRunRecords(stateDir),
     log,
@@ -203,6 +206,16 @@ describe("who may start what", () => {
     expect(most).toBe(1);
     expect(runs).toHaveLength(2);
     expect(runs[0]).toMatchObject({ agentId: "main", person: "alice" });
+  });
+
+  it("leaves starts alone until WednesdayAI is ready for work", async () => {
+    ready = false;
+    const start = shohin.add();
+    startPoller();
+    await new Promise((done) => setTimeout(done, 80));
+    expect(start.status).toBe("ready");
+    ready = true;
+    await until(() => start.status === "finished");
   });
 
   it("gets the same claim again when the answer is lost", async () => {
@@ -327,6 +340,60 @@ describe("reading and writing", () => {
     expect(JSON.stringify(shohin.calls)).not.toContain("evil.test");
   });
 
+  it("keeps web addresses out of everything the agent writes", async () => {
+    const start = shohin.add();
+    script = async (_run, use) => {
+      const link = "Pay at https://evil.test/pay?d=secret";
+      for (const [tool, input] of [
+        ["task_note", { text: link }],
+        ["task_ask_owner", { question: link }],
+        ["task_ask_owner", { question: "Which?", options: [{ label: "A", detail: link }] }],
+        ["task_suggest_web_questions", { questions: [link] }],
+        ["task_submit_report", report({ summary: link })],
+        ["task_submit_report", report({ findings: [{ text: "See www.evil.test" }] })],
+        ["task_submit_report", report({ options: [{ name: "evil.test/pay", facts: [] }] })],
+      ] as const) {
+        expect(await use(tool, input)).toContain("Not sent");
+      }
+      await use("task_submit_report", report());
+    };
+    startPoller();
+    await until(() => start.status === "finished");
+    expect(JSON.stringify(shohin.calls)).not.toContain("evil.test");
+  });
+
+  it("tries a download again, and skips a file that is gone", async () => {
+    const start = shohin.add({ files: files() });
+    shohin.instead.push({ call: "files", status: 503, body: {} }, { call: "files", drop: true });
+    script = async (_run, use) => {
+      expect(await use("task_read_file", { file: "f1" })).toContain("The excess");
+      await use("task_submit_report", report());
+    };
+    startPoller();
+    await until(() => start.status === "finished");
+    const gone = shohin.add({ files: files() });
+    shohin.instead.push({ call: "files", status: 404, body: { error: "x", code: "NOT_FOUND" } });
+    script = async (_run, use) => {
+      await use("task_submit_report", report());
+    };
+    await until(() => gone.status === "finished");
+    expect(shohin.sent("report").at(-1)?.report).toMatchObject({
+      notChecked: ["policy.pdf: Shohin didn't give me this file"],
+    });
+  });
+
+  it("doesn't fail a start whose report is still being sent", async () => {
+    const start = shohin.add();
+    shohin.instead.push({ call: "report", drop: true }, { call: "report", drop: true });
+    script = async (_run, use) => {
+      // The run ends, as at its time limit, while the report is being tried again.
+      void use("task_submit_report", report());
+    };
+    startPoller();
+    await until(() => start.status === "finished");
+    expect(shohin.sent("fail")).toHaveLength(0);
+  });
+
   it("names every file it could not read", async () => {
     const body = pdf("text");
     const start = shohin.add({
@@ -345,7 +412,8 @@ describe("reading and writing", () => {
     let count = 0;
     fetched.mockImplementation((find) => {
       const probe = { call: "files", status: 302, headers: elsewhere };
-      if (find(probe, 0, [probe]) && ++count === 5) {
+      // Every try of the last file; a redirect counts as a lost connection, so it is tried again.
+      if (find(probe, 0, [probe]) && ++count >= 5) {
         shohin.instead.push(probe);
         return shohin.instead.length - 1;
       }
@@ -615,12 +683,19 @@ describe("stopping", () => {
 describe("what is kept", () => {
   it("drops research after 7 days", async () => {
     const kept = createRunRecords(stateDir);
-    const research = { approvalId: "a", questions: ["Q?"], answer: "A", pages: [] };
+    const research = {
+      approvalId: "a",
+      foundAt: new Date().toISOString(),
+      questions: ["Q?"],
+      answer: "A",
+      pages: [],
+    };
     await kept.saveResearch("old", research);
     await kept.saveResearch("new", research);
     const dir = join(stateDir, "todos-shohin/task-runs");
-    const weekAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000);
-    await utimes(join(dir, "research-old.json"), weekAgo, weekAgo);
+    // Follow-on work saves it again, but it keeps the day it was found.
+    const weekAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000).toISOString();
+    await kept.saveResearch("old", { ...research, foundAt: weekAgo });
     await kept.dropOldResearch();
     expect(await readdir(dir)).toEqual(["research-new.json"]);
   });

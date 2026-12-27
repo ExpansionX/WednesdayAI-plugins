@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
 import { openFiles, type OpenedFiles, type ReadPdf } from "./files.ts";
 import { researchPrompt, taskPrompt } from "./prompts.ts";
 import { fingerprint, type Research, type RunRecords, type WebPage } from "./records.ts";
+import { retrying } from "./retry.ts";
 import type { TaskRunSettings } from "./settings.ts";
 import {
   isRecord,
@@ -21,7 +21,7 @@ import { createRunTools, openRunTools, type TaskToolName } from "./tools.ts";
 
 export type ToolCallEnd = { toolName: string; args: unknown; result: unknown; isError: boolean };
 
-/** `api.runtime.sessions.runOwnTask` (WednesdayAI SDK contract 2.118). */
+/** `api.runtime.sessions.runOwnTask` (WednesdayAI SDK contract 2.119). */
 export type RunOwnTask = (params: {
   agentId: string;
   person?: string;
@@ -73,21 +73,6 @@ export function errorKind(error: unknown): string {
     return error.message;
   }
   return error instanceof Error ? error.name : typeof error;
-}
-
-/** Tries again after a lost connection. Every call Shohin offers can be sent twice safely. */
-async function retrying<T>(action: () => Promise<T>, waitMs: number): Promise<T> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await action();
-    } catch (error) {
-      const final = error instanceof StartRefusedError && !error.retryable;
-      if (final || attempt === 4) {
-        throw error;
-      }
-      await sleep(waitMs * 2 ** (attempt - 1));
-    }
-  }
 }
 
 function keepLease(params: {
@@ -304,6 +289,7 @@ export async function workOnStart(params: {
     }
     const research: Research = {
       approvalId: approval.approvalId,
+      foundAt: new Date().toISOString(),
       questions,
       answer: result.text.slice(0, MAX_ANSWER_CHARS),
       pages: [...pages.values()],
@@ -323,6 +309,7 @@ export async function workOnStart(params: {
       files: claimed.files,
       readPdf: deps.readPdf,
       signal: controller.signal,
+      retryMs: timing.retryMs,
     });
 
     // An answer or a send-back goes on from the earlier research. An edit starts afresh.
@@ -398,7 +385,7 @@ export async function workOnStart(params: {
     } finally {
       closeTools?.();
     }
-    if (run.ended()) {
+    if (await run.ended()) {
       return;
     }
     controller.signal.throwIfAborted();

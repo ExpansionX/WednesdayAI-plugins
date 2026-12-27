@@ -23,6 +23,8 @@ export function createTaskRunPoller(params: {
   settings: () => TaskRunSettings;
   call: ShohinCall;
   runOwnTask: RunOwnTask | undefined;
+  /** Whether WednesdayAI takes work now. It doesn't while it starts up or is about to restart. */
+  isReady: () => Promise<boolean>;
   readPdf: ReadPdf;
   records: RunRecords;
   log: { info: (message: string) => void; warn: (message: string) => void };
@@ -99,7 +101,7 @@ export function createTaskRunPoller(params: {
     runOwnTask: RunOwnTask,
   ) {
     const person = await personOf(start.ownerMemberId);
-    if (closed) {
+    if (closed || !(await params.isReady())) {
       return;
     }
     const allowed = person && settings.peopleByAgent.get(agentId)?.includes(person);
@@ -145,7 +147,7 @@ export function createTaskRunPoller(params: {
           }),
     });
     told.set(agentId, accepting);
-    if (!takesWork || current || closed) {
+    if (!takesWork || current || closed || !(await params.isReady())) {
       return;
     }
     const next = starts.find((start) => accepting || FOLLOW_ON.has(start.reason));
@@ -156,9 +158,7 @@ export function createTaskRunPoller(params: {
 
   async function tick(): Promise<void> {
     const settings = params.settings();
-    if (settings.enabled) {
-      await records.dropOldResearch();
-    }
+    await records.dropOldResearch();
     const agentIds = new Set([...settings.peopleByAgent.keys(), ...told.keys()]);
     for (const agentId of agentIds) {
       const on = settings.enabled && settings.peopleByAgent.has(agentId);
@@ -210,6 +210,8 @@ export function createTaskRunPoller(params: {
       closed = true;
       clearInterval(timer);
       clearInterval(watch);
+      current?.controller.abort();
+      // A start that was being claimed just now ends here as well.
       await ticking;
       current?.controller.abort();
       await current?.done;
@@ -228,18 +230,23 @@ export function registerTaskRuns(
   api.registerService({
     id: "todos-shohin-task-runs",
     start(ctx) {
-      const sessions = api.runtime.sessions as { runOwnTask?: RunOwnTask } | undefined;
-      const runOwnTask = sessions?.runOwnTask?.bind(sessions);
+      const sessions = api.runtime.sessions as
+        | { runOwnTask?: RunOwnTask; canRunOwnTask?: () => Promise<boolean> }
+        | undefined;
+      // Without a way to ask, a start could be claimed too early and lost.
+      const isReady = sessions?.canRunOwnTask?.bind(sessions);
+      const runOwnTask = isReady && sessions?.runOwnTask?.bind(sessions);
       const settings = () =>
         readTaskRunSettings(api.runtime.config.loadConfig().plugins?.entries?.[api.id], shohin);
       if (settings().enabled && !runOwnTask) {
-        api.logger.warn("todos-shohin: taskRuns needs a newer WednesdayAI (SDK contract 2.118)");
+        api.logger.warn("todos-shohin: taskRuns needs a newer WednesdayAI (SDK contract 2.119)");
       }
       poller = createTaskRunPoller({
         shohin,
         settings,
         call,
         runOwnTask,
+        isReady: isReady ?? (async () => false),
         readPdf,
         records: createRunRecords(ctx.stateDir),
         log: api.logger,

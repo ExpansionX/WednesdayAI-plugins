@@ -1,5 +1,5 @@
 import type { OpenedFiles } from "./files.ts";
-import { hasQuote } from "./quotes.ts";
+import { hasAddress, hasQuote } from "./quotes.ts";
 import type { Research } from "./records.ts";
 import { isRecord } from "./starts-client.ts";
 
@@ -63,6 +63,10 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
     }
     if (found.length > max) {
       mustFix.push(`${where} has ${found.length} characters; the most is ${max}`);
+    }
+    if (hasAddress(found)) {
+      // A trick in a file or page could put a link here, with something private in it.
+      mustFix.push(`${where} has a web address in it; leave it out`);
     }
     return found;
   };
@@ -130,7 +134,10 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
       {
         ...shared,
         kind: "web",
-        title: page.title.slice(0, TEXT) || new URL(page.url).hostname,
+        title:
+          page.title && !hasAddress(page.title)
+            ? page.title.slice(0, TEXT)
+            : new URL(page.url).hostname,
         url: page.url,
         confirmed,
         readAt: page.readAt,

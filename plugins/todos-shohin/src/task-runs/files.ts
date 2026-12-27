@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { StartsClient, TaskFile } from "./starts-client.ts";
+import { retrying } from "./retry.ts";
+import { StartRefusedError, type StartsClient, type TaskFile } from "./starts-client.ts";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_FILES = 20;
@@ -61,6 +62,7 @@ export async function openFiles(params: {
   files: TaskFile[];
   readPdf: ReadPdf;
   signal: AbortSignal;
+  retryMs: number;
 }): Promise<OpenedFiles> {
   const opened: OpenedFile[] = [];
   const notRead: string[] = [];
@@ -81,13 +83,16 @@ export async function openFiles(params: {
     }
     params.signal.throwIfAborted();
     try {
-      const buffer = await params.client.file(
-        params.startId,
-        params.runKey,
-        file.id,
-        MAX_FILE_BYTES,
-        params.signal,
-      );
+      const buffer = await retrying(() => {
+        params.signal.throwIfAborted();
+        return params.client.file(
+          params.startId,
+          params.runKey,
+          file.id,
+          MAX_FILE_BYTES,
+          params.signal,
+        );
+      }, params.retryMs);
       const sha256 = createHash("sha256").update(buffer).digest("hex");
       if (buffer.length !== file.size || sha256 !== file.sha256) {
         skip("it didn't arrive whole");
@@ -118,15 +123,16 @@ export async function openFiles(params: {
       });
     } catch (error) {
       params.signal.throwIfAborted();
-      if (isStartOver(error)) {
-        throw error;
+      if (error instanceof StartRefusedError) {
+        // The same answer can mean that the file is gone or that the whole start is over.
+        if (error.over && !(await params.client.check(params.startId, params.runKey))) {
+          throw error;
+        }
+        skip("Shohin didn't give me this file");
+        continue;
       }
       skip("it couldn't be opened, so it may be locked or damaged");
     }
   }
   return { files: opened, notRead };
-}
-
-function isStartOver(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "over" in error && error.over === true;
 }

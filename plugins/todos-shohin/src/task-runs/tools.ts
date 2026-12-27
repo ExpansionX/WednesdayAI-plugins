@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { AnyAgentTool } from "wednesdayai/plugin-sdk";
 import type { OpenedFiles } from "./files.ts";
+import { hasAddress } from "./quotes.ts";
 import { buildReport, type ReportContext } from "./report.ts";
 import { isRecord, StartRefusedError, type OwnerQuestion } from "./starts-client.ts";
 
@@ -40,6 +42,9 @@ export type RunHandover = {
 };
 
 const PAGE_CHARS = 60_000;
+const HANDOVER_WAIT_MS = 30_000;
+
+const NO_ADDRESS = "Not sent: leave web addresses out.";
 
 function answer(text: string) {
   return { content: [{ type: "text" as const, text }], details: undefined };
@@ -112,7 +117,10 @@ const REPORT = object(
   ["summary", "sources"],
 );
 
-/** The tools of one part of one run. `ended()` says how the agent handed the work over, if it did. */
+/**
+ * The tools of one part of one run. `ended()` says how the agent handed the work over, if it did. It
+ * first waits for a handover that is still being sent, so a finished report isn't thrown away.
+ */
 export function createRunTools(params: {
   allowed: TaskToolName[];
   files: OpenedFiles;
@@ -122,9 +130,9 @@ export function createRunTools(params: {
   onEnded: () => void;
   /** Shohin said that the start is over, so the run has to stop. */
   onOver: () => void;
-}): { tools: AnyAgentTool[]; ended: () => Ending | undefined } {
+}): { tools: AnyAgentTool[]; ended: () => Promise<Ending | undefined> } {
   let ended: Ending | undefined;
-  let busy = false;
+  let pending: Promise<string | undefined> | undefined;
   let shownUnconfirmed = false;
 
   async function send(action: () => Promise<unknown>): Promise<string | undefined> {
@@ -144,13 +152,16 @@ export function createRunTools(params: {
     }
   }
 
+  let kindSent: Ending | undefined;
+
   async function handOver(kind: Ending, action: () => Promise<unknown>) {
-    if (ended || busy) {
+    if (ended || pending) {
       return answer("The work is already handed over. Stop now.");
     }
-    busy = true;
     try {
-      const problem = await send(action);
+      kindSent = kind;
+      pending = send(action);
+      const problem = await pending;
       if (problem) {
         return answer(problem);
       }
@@ -158,7 +169,7 @@ export function createRunTools(params: {
       params.onEnded();
       return answer("Sent. The work is handed over. Stop now.");
     } finally {
-      busy = false;
+      pending = undefined;
     }
   }
 
@@ -217,6 +228,9 @@ export function createRunTools(params: {
         if (!body || ended) {
           return answer("Nothing sent.");
         }
+        if (hasAddress(body)) {
+          return answer(NO_ADDRESS);
+        }
         // One id for every try, so a retry never shows the line twice.
         const noteId = randomUUID();
         return answer((await send(() => params.handover.note(noteId, body))) ?? "Shown.");
@@ -255,6 +269,9 @@ export function createRunTools(params: {
               ]
             : [],
         );
+        if (hasAddress(JSON.stringify([question, options]))) {
+          return answer(NO_ADDRESS);
+        }
         return handOver("question", () =>
           params.handover.question({ question, ...(options.length > 0 ? { options } : {}) }),
         );
@@ -276,6 +293,9 @@ export function createRunTools(params: {
           questions.some((question) => question.length > 300)
         ) {
           return answer("Not sent: give 1 to 8 questions of at most 300 characters each.");
+        }
+        if (questions.some(hasAddress)) {
+          return answer(NO_ADDRESS);
         }
         return handOver("web-questions", () => params.handover.webQuestions(questions));
       },
@@ -315,5 +335,18 @@ export function createRunTools(params: {
       execute: (_id: string, input: unknown) => run(isRecord(input) ? input : {}),
     } as unknown as AnyAgentTool;
   });
-  return { tools, ended: () => ended };
+  return {
+    tools,
+    async ended() {
+      const sending = pending;
+      if (sending && !ended) {
+        const problem = await Promise.race([
+          sending,
+          sleep(HANDOVER_WAIT_MS, "late", { ref: false }),
+        ]);
+        return problem === undefined ? kindSent : undefined;
+      }
+      return ended;
+    },
+  };
 }
