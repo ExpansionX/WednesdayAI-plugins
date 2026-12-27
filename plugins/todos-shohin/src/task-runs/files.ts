@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { PAGE_CHARS, preparePage } from "./quotes.ts";
 import { retrying } from "./retry.ts";
 import { StartRefusedError, type StartsClient, type TaskFile } from "./starts-client.ts";
 
@@ -6,8 +8,8 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_FILES = 20;
 const PAGES_PER_READ = 20;
 const MAX_PAGES = 400;
-/** What one page, and one answer of `task_read_file`, may hold. */
-export const PAGE_CHARS = 60_000;
+/** The text of all files together. A thousand full pages of print are about this long. */
+const MAX_TEXT = 3_000_000;
 
 export type PdfPage = { page: number; text: string };
 
@@ -68,6 +70,7 @@ export async function openFiles(params: {
 }): Promise<OpenedFiles> {
   const opened: OpenedFile[] = [];
   const notRead: string[] = [];
+  let room = MAX_TEXT;
   for (const [index, file] of params.files.entries()) {
     const name = cleanName(file.name);
     const skip = (why: string) => notRead.push(`${name}: ${why}`);
@@ -116,6 +119,27 @@ export async function openFiles(params: {
         if (page.text.length > PAGE_CHARS) {
           page.text = page.text.slice(0, PAGE_CHARS);
           skip(`page ${page.page} is very long, so only its first part was read`);
+        }
+      }
+      let kept = 0;
+      while (kept < pages.length && pages[kept].text.length <= room) {
+        room -= pages[kept].text.length;
+        // Here, page by page, so that checking quotes later never keeps the gateway waiting.
+        preparePage(pages[kept]);
+        await nextTurn();
+        params.signal.throwIfAborted();
+        kept += 1;
+      }
+      if (kept < pages.length) {
+        room = 0;
+        skip(
+          kept > 0
+            ? `the files are very long, so only the first ${kept} pages of this one were read`
+            : "the files are very long, so this one was not read",
+        );
+        pages.length = kept;
+        if (kept === 0) {
+          continue;
         }
       }
       opened.push({
