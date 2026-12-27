@@ -64,7 +64,7 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
     if (found.length > max) {
       mustFix.push(`${where} has ${found.length} characters; the most is ${max}`);
     }
-    if (hasAddress(found)) {
+    if (found.length <= max && hasAddress(found)) {
       // A trick in a file or page could put a link here, with something private in it.
       mustFix.push(`${where} has a web address in it; leave it out`);
     }
@@ -124,9 +124,7 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
       mustFix.push(`source ${id} is not a file on this task or a web page that was opened`);
       return [];
     }
-    const confirmed = Boolean(
-      quote && hasQuote(withoutMarkdown(page.text), withoutMarkdown(quote)),
-    );
+    const confirmed = Boolean(quote && hasQuote(page.text, withoutMarkdown(quote)));
     if (!confirmed) {
       unconfirmed.push(
         quote ? `source ${id}: these words are not on that page` : `source ${id} has no quote`,

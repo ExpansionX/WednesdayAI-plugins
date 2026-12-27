@@ -89,20 +89,23 @@ export function hasQuote(source: string, quote: string): boolean {
   );
 }
 
-/** The words of a page without Markdown marks and link targets, which no reader sees. */
+/**
+ * The words of a page without Markdown marks and link targets, which no reader sees. Pages can be
+ * hostile, so every pattern here has a bound: an open-ended one could keep the gateway busy.
+ */
 export function withoutMarkdown(text: string): string {
   return text
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*(?:#{1,6}|[-*+>])\s+/gm, "")
+    .replace(/!\[[^\][\n]{0,500}\]\([^)\n]{0,2000}\)/g, "")
+    .replace(/\[([^\][\n]{0,500})\]\([^)\n]{0,2000}\)/g, "$1")
+    .replace(/^[ \t]{0,20}(?:#{1,6}|[-*+>])[ \t]+/gm, "")
     .replace(/\*+|`+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, "");
 }
 
 /** A web address in running text. Only an opened page, in `sources`, may carry one. */
 export function hasAddress(text: string): boolean {
   return (
-    /[a-z][a-z0-9+.-]*:\/\/|\bhttps?:|\bwww\./i.test(text) ||
-    /[\p{L}\p{N}-]+\.\p{L}{2,}(?::\d+|[/?#]\S)/u.test(text) ||
-    /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+|[/?#]\S)/.test(text)
+    /[a-z0-9]:\/\/|\bhttps?:|\bwww\./i.test(text) ||
+    /[\p{L}\p{N}]\.\p{L}{2,63}(?::\d|[/?#]\S)/u.test(text) ||
+    /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d|[/?#]\S)/.test(text)
   );
 }

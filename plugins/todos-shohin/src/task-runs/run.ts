@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { openFiles, type OpenedFiles, type ReadPdf } from "./files.ts";
 import { researchPrompt, taskPrompt } from "./prompts.ts";
 import { fingerprint, type Research, type RunRecords, type WebPage } from "./records.ts";
+import { withoutMarkdown } from "./quotes.ts";
 import { retrying } from "./retry.ts";
 import type { TaskRunSettings } from "./settings.ts";
 import {
@@ -121,6 +122,7 @@ function plainTitle(value: unknown): string {
   return typeof value !== "string"
     ? ""
     : value
+        .slice(0, 2000)
         .replace(/<<<[^>]*>>>/g, "")
         .replace(/^Source: .*$/m, "")
         .replace(/^---$/m, "")
@@ -133,7 +135,8 @@ function openedPages(call: ToolCallEnd): WebPage[] {
   if (call.toolName !== "web_fetch" || call.isError || !isRecord(details)) {
     return [];
   }
-  const text = typeof details.text === "string" ? details.text.slice(0, MAX_PAGE_CHARS) : "";
+  const text =
+    typeof details.text === "string" ? withoutMarkdown(details.text.slice(0, MAX_PAGE_CHARS)) : "";
   const readAt =
     typeof details.fetchedAt === "string" ? details.fetchedAt : new Date().toISOString();
   const urls = [details.finalUrl, details.url].filter(

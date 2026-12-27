@@ -66,3 +66,30 @@ describe("hasAddress", () => {
     "24/7",
   ])("allows %j", (text) => expect(hasAddress(text)).toBe(false));
 });
+
+it("stays quick on pages made to be slow", () => {
+  const started = performance.now();
+  for (const piece of [
+    "[",
+    "![",
+    "](",
+    "[a](",
+    "\n",
+    " ",
+    "- ",
+    "*",
+    "_",
+    "a",
+    "a.",
+    "1.",
+    "1 ",
+    "a-",
+    "://",
+  ]) {
+    const page = piece.repeat(100_000);
+    withoutMarkdown(page);
+    hasAddress(page);
+    hasQuote(page, "the excess is $500");
+  }
+  expect(performance.now() - started).toBeLessThan(3000);
+});
