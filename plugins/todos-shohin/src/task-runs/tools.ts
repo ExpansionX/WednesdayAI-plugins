@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AnyAgentTool } from "wednesdayai/plugin-sdk";
-import type { OpenedFiles } from "./files.ts";
+import { PAGE_CHARS, type OpenedFiles } from "./files.ts";
 import { hasAddress } from "./quotes.ts";
 import { buildReport, type ReportContext } from "./report.ts";
 import { isRecord, StartRefusedError, type OwnerQuestion } from "./starts-client.ts";
@@ -41,7 +41,6 @@ export type RunHandover = {
   report: (report: Record<string, unknown>) => Promise<unknown>;
 };
 
-const PAGE_CHARS = 60_000;
 const HANDOVER_WAIT_MS = 30_000;
 
 const NO_ADDRESS = "Not sent: leave web addresses out.";
@@ -210,8 +209,7 @@ export function createRunTools(params: {
             next = page.page;
             break;
           }
-          const cut = body.length > PAGE_CHARS ? "\n[page cut here: too long]" : "";
-          shown.push(`[page ${page.page}]\n${body.slice(0, PAGE_CHARS)}${cut}`);
+          shown.push(`[page ${page.page}]\n${body}`);
           size += body.length;
         }
         const more = next ? `\n\n[more from page ${next}]` : "\n\n[end of file]";

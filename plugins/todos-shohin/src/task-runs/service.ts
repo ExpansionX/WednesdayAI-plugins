@@ -41,7 +41,14 @@ export function createTaskRunPoller(params: {
   const lastProblem = new Map<string, string>();
   let memberIds = new Map<string, string>();
   let current:
-    | { controller: AbortController; web: AbortController; agentId: string; done: Promise<void> }
+    | {
+        controller: AbortController;
+        web: AbortController;
+        agentId: string;
+        /** Unset while a start is refused because its owner isn't allowed. */
+        person: string | undefined;
+        done: Promise<void>;
+      }
     | undefined;
   let timer: NodeJS.Timeout | undefined;
   let watch: NodeJS.Timeout | undefined;
@@ -125,7 +132,7 @@ export function createTaskRunPoller(params: {
     }).finally(() => {
       current = undefined;
     });
-    current = { controller, web, agentId, done };
+    current = { controller, web, agentId, person: allowed ? person : undefined, done };
   }
 
   async function lookFor(agentId: string, settings: TaskRunSettings): Promise<void> {
@@ -193,7 +200,9 @@ export function createTaskRunPoller(params: {
         () => {
           if (current) {
             const settings = params.settings();
-            if (!settings.enabled || !settings.peopleByAgent.has(current.agentId)) {
+            const { agentId, person } = current;
+            const allowed = !person || settings.peopleByAgent.get(agentId)?.includes(person);
+            if (!settings.enabled || !allowed) {
               current.controller.abort();
             }
             if (!settings.researchAgent) {

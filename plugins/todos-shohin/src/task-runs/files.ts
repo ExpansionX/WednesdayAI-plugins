@@ -6,6 +6,8 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_FILES = 20;
 const PAGES_PER_READ = 20;
 const MAX_PAGES = 400;
+/** What one page, and one answer of `task_read_file`, may hold. */
+export const PAGE_CHARS = 60_000;
 
 export type PdfPage = { page: number; text: string };
 
@@ -109,6 +111,12 @@ export async function openFiles(params: {
       const blank = pages.filter((page) => !page.text.trim()).length;
       if (blank > 0) {
         skip(`${blank} ${blank === 1 ? "page has" : "pages have"} no readable text`);
+      }
+      for (const page of pages) {
+        if (page.text.length > PAGE_CHARS) {
+          page.text = page.text.slice(0, PAGE_CHARS);
+          skip(`page ${page.page} is very long, so only its first part was read`);
+        }
       }
       opened.push({
         ref: `f${opened.length + 1}`,

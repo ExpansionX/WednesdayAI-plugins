@@ -51,6 +51,8 @@ const warn = vi.fn((_message: string) => undefined);
 const log = { info, warn };
 let env: NodeJS.ProcessEnv;
 let ready: boolean;
+/** Checks that failed inside a pretend run, which would otherwise look like a failed model. */
+let wrong: Error[];
 
 beforeEach(async () => {
   shohin = await startFakeShohin();
@@ -61,6 +63,7 @@ beforeEach(async () => {
   };
   runs = [];
   ready = true;
+  wrong = [];
   script = async (_run, use) => {
     await use("task_submit_report", report());
   };
@@ -74,6 +77,7 @@ afterEach(async () => {
   poller = undefined;
   await shohin.close();
   await rm(stateDir, { recursive: true, force: true });
+  expect(wrong).toEqual([]);
 });
 
 const runOwnTask: RunOwnTask = async (run) => {
@@ -96,7 +100,10 @@ const runOwnTask: RunOwnTask = async (run) => {
   });
   try {
     return { ok: true, text: (await Promise.race([script(run, use), stopped])) ?? "" };
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === "AssertionError") {
+      wrong.push(error);
+    }
     return { ok: false, reason: run.signal?.aborted ? "aborted" : "failed" };
   }
 };
@@ -360,6 +367,22 @@ describe("reading and writing", () => {
     startPoller();
     await until(() => start.status === "finished");
     expect(JSON.stringify(shohin.calls)).not.toContain("evil.test");
+  });
+
+  it("says so when a page is too long to read whole", async () => {
+    const body = Buffer.from(`${PDF}${"long words ".repeat(6000)}\fThe excess is $500.`);
+    const start = shohin.add({
+      files: [{ id: "a", name: "long.pdf", type: "application/pdf", body }],
+    });
+    script = async (_run, use) => {
+      expect(await use("task_read_file", { file: "f1" })).toContain("[more from page 2]");
+      await use("task_submit_report", report());
+    };
+    startPoller();
+    await until(() => start.status === "finished");
+    expect(shohin.sent("report")[0].report).toMatchObject({
+      notChecked: ["long.pdf: page 1 is very long, so only its first part was read"],
+    });
   });
 
   it("tries a download again, and skips a file that is gone", async () => {
@@ -656,6 +679,18 @@ describe("stopping", () => {
       message: expect.stringContaining("switched off"),
     });
     await until(() => shohin.lists().at(-1)?.accepting === false);
+  });
+
+  it("ends the run when its owner is no longer allowed", async () => {
+    entry.grants = {
+      ownTaskRuns: { people: { alice: ["main"], bob: ["main"] }, sealedAgents: ["research"] },
+    };
+    const start = shohin.add();
+    script = forever;
+    startPoller();
+    await until(() => runs.length === 1);
+    entry.grants = { ownTaskRuns: { people: { bob: ["main"] }, sealedAgents: ["research"] } };
+    await until(() => start.status === "failed");
   });
 
   it("ends the run when the gateway stops, and doesn't start it again", async () => {
