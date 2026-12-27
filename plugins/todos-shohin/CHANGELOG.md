@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.1 (2026-12-27)
+
+## What's Changed
+* fix(todos-shohin): check quotes on long files without holding up the gateway by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/49
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.6.0...todos-shohin-v1.6.1
+
 ## 1.6.0 (2026-12-27)
 
 ## What's Changed
