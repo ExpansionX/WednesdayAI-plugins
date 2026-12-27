@@ -128,7 +128,7 @@ export async function openFiles(params: {
         skip("the files are very long, so this one was not read");
         continue;
       }
-      if (!pages.some((page) => page.text.trim())) {
+      if (!full && !pages.some((page) => page.text.trim())) {
         skip("it has no readable text, so it may be a scan");
         continue;
       }
