@@ -117,7 +117,8 @@ Shohin with started tasks. It is off until you add both parts below:
 - **Limits.** One start at a time. Ten minutes to read or write, twenty for the web. `maxPerDay` caps
   the new work an agent takes on a day; unset means no limit.
 - **Stopping.** Stop in Shohin, `enabled: false` or a gateway restart ends the run. A run is never
-  started again by itself. `web: false` ends only the web research. Both switches work at once, without a gateway restart.
+  started again by itself. `web: false` ends only the web research. In the default
+  reload mode both switches work without a gateway restart.
 - **Finding a fault.** Each part (read, research, write) has a line in
   `<state dir>/todos-shohin/task-runs/runs.jsonl` with how it ended, how long it took and which tools
   it used, but no task text. Web answers are kept next to it for 7 days. Files stay in memory only.

@@ -1,5 +1,5 @@
 import type { OpenedFiles } from "./files.ts";
-import { hasAddress, hasQuote } from "./quotes.ts";
+import { hasAddress, hasQuote, withoutMarkdown } from "./quotes.ts";
 import type { Research } from "./records.ts";
 import { isRecord } from "./starts-client.ts";
 
@@ -124,7 +124,9 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
       mustFix.push(`source ${id} is not a file on this task or a web page that was opened`);
       return [];
     }
-    const confirmed = Boolean(quote && hasQuote(page.text, quote));
+    const confirmed = Boolean(
+      quote && hasQuote(withoutMarkdown(page.text), withoutMarkdown(quote)),
+    );
     if (!confirmed) {
       unconfirmed.push(
         quote ? `source ${id}: these words are not on that page` : `source ${id} has no quote`,

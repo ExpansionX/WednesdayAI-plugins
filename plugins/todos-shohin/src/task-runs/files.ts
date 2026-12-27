@@ -83,16 +83,12 @@ export async function openFiles(params: {
     }
     params.signal.throwIfAborted();
     try {
-      const buffer = await retrying(() => {
-        params.signal.throwIfAborted();
-        return params.client.file(
-          params.startId,
-          params.runKey,
-          file.id,
-          MAX_FILE_BYTES,
-          params.signal,
-        );
-      }, params.retryMs);
+      const buffer = await retrying(
+        () =>
+          params.client.file(params.startId, params.runKey, file.id, MAX_FILE_BYTES, params.signal),
+        params.retryMs,
+        params.signal,
+      );
       const sha256 = createHash("sha256").update(buffer).digest("hex");
       if (buffer.length !== file.size || sha256 !== file.sha256) {
         skip("it didn't arrive whole");

@@ -25,6 +25,12 @@ function squeeze(source: string): Squeezed {
   for (let index = 0; index < source.length; index += 1) {
     const char = source[index];
     if (/[\s\u00ad\u200b]/.test(char)) {
+      // "500 2" is an amount and a footnote, not 5002.
+      if (/\d$/.test(text) && /^\s+\d/.test(source.slice(index, index + 40))) {
+        text += " ";
+        at.push(index);
+        index += /^\s+/.exec(source.slice(index))![0].length - 1;
+      }
       continue;
     }
     for (const plain of (SAME[char] ?? char).toLowerCase()) {
@@ -35,21 +41,21 @@ function squeeze(source: string): Squeezed {
   return { text, at };
 }
 
-const WORD = /[\p{L}\p{N}]/u;
-
-/** Whether the match stands on its own: not the end of a longer word, or part of a longer number. */
+/** Whether the match stands on its own: not a piece of a longer word, or of a longer number. */
 function standsAlone(source: string, first: number, last: number): boolean {
-  const before = source[first - 1] ?? " ";
-  const after = source[last + 1] ?? " ";
-  const startsWithNumber = /\d/.test(source[first]);
-  const endsWithNumber = /\d/.test(source[last]);
-  if (WORD.test(before) || (startsWithNumber && /[-–−+.,\p{Sc}]/u.test(before))) {
+  const before = source.slice(Math.max(0, first - 40), first);
+  const after = source.slice(last + 1, last + 41);
+  if (/[\p{L}\p{N}]$/u.test(before) || /^[\p{L}\p{N}]/u.test(after)) {
     return false;
   }
-  if (WORD.test(after)) {
+  // "non-refundable" and "un-\nable" must not count as "refundable" and "able".
+  if (/\p{L}[-‐‑\u00ad]\s*$/u.test(before) || /^[-‐‑\u00ad]\s*\p{L}/u.test(after)) {
     return false;
   }
-  return !(endsWithNumber && (after === "%" || /^[.,]\d/.test(source.slice(last + 1, last + 3))));
+  if (/\d/.test(source[first]) && /(?:[-–−]\s*|[+.,\p{Sc}])$/u.test(before)) {
+    return false;
+  }
+  return !(/\d/.test(source[last]) && /^(?:\s*%|[.,]\d)/.test(after));
 }
 
 function contains(source: string, quote: string): boolean {
@@ -83,7 +89,20 @@ export function hasQuote(source: string, quote: string): boolean {
   );
 }
 
+/** The words of a page without Markdown marks and link targets, which no reader sees. */
+export function withoutMarkdown(text: string): string {
+  return text
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(?:#{1,6}|[-*+>])\s+/gm, "")
+    .replace(/\*+|`+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, "");
+}
+
 /** A web address in running text. Only an opened page, in `sources`, may carry one. */
 export function hasAddress(text: string): boolean {
-  return /[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\b[a-z0-9-]+\.[a-z]{2,}[/?#]\S/i.test(text);
+  return (
+    /[a-z][a-z0-9+.-]*:\/\/|\bhttps?:|\bwww\./i.test(text) ||
+    /[\p{L}\p{N}-]+\.\p{L}{2,}(?::\d+|[/?#]\S)/u.test(text) ||
+    /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+|[/?#]\S)/.test(text)
+  );
 }
