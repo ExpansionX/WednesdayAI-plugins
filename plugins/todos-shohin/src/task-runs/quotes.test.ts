@@ -101,7 +101,14 @@ it("stays quick on pages made to be slow", () => {
 
 it("checks a huge report without keeping the gateway busy", () => {
   const readAt = "2026-01-01T00:00:00.000Z";
-  for (const piece of ["The excess is payable on every claim. ", "1 ", "\ufdfa", "a"]) {
+  for (const piece of [
+    "The excess is payable on every claim. ",
+    "1 ",
+    "\ufdfa",
+    "a",
+    "\u0316\u0301",
+    ".",
+  ]) {
     const text = piece.repeat(Math.ceil(60_000 / piece.length)).slice(0, 60_000);
     const pages = Array.from({ length: 50 }, (_, index) => ({ page: index + 1, text }));
     for (const page of pages) {

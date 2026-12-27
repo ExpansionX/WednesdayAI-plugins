@@ -43,16 +43,30 @@ export function cleanName(name: string): string {
   );
 }
 
-async function readAllPages(buffer: Buffer, readPdf: ReadPdf, signal: AbortSignal) {
+/** Reads until `room` characters are used, so that a huge file is never held whole. */
+async function readPages(buffer: Buffer, readPdf: ReadPdf, room: number, signal: AbortSignal) {
   const pages: PdfPage[] = [];
   let pageCount = 1;
+  let cut = 0;
   for (let from = 1; from <= Math.min(pageCount, MAX_PAGES); from += PAGES_PER_READ) {
     signal.throwIfAborted();
     const part = await readPdf(buffer, range(from, from + PAGES_PER_READ - 1));
     pageCount = part.pageCount;
-    pages.push(...part.pages);
+    for (const { page, text } of part.pages) {
+      const kept = { page, text: text.slice(0, PAGE_CHARS) };
+      if (kept.text.length > room) {
+        return { pages, pageCount, cut, full: true };
+      }
+      room -= kept.text.length;
+      cut += kept.text.length < text.length ? 1 : 0;
+      pages.push(kept);
+      // Here, page by page, so that checking quotes later never keeps the gateway waiting.
+      preparePage(kept);
+      await nextTurn();
+      signal.throwIfAborted();
+    }
   }
-  return { pages, pageCount };
+  return { pages, pageCount, cut, full: false };
 }
 
 /**
@@ -103,44 +117,34 @@ export async function openFiles(params: {
         skip("it isn't really a PDF");
         continue;
       }
-      const { pages, pageCount } = await readAllPages(buffer, params.readPdf, params.signal);
+      const { pages, pageCount, cut, full } = await readPages(
+        buffer,
+        params.readPdf,
+        room,
+        params.signal,
+      );
+      room = full ? 0 : room - pages.reduce((sum, page) => sum + page.text.length, 0);
+      if (full && pages.length === 0) {
+        skip("the files are very long, so this one was not read");
+        continue;
+      }
       if (!pages.some((page) => page.text.trim())) {
         skip("it has no readable text, so it may be a scan");
         continue;
       }
-      if (pageCount > MAX_PAGES) {
+      if (full) {
+        skip(
+          `the files are very long, so only the first ${pages.length} pages of this one were read`,
+        );
+      } else if (pageCount > MAX_PAGES) {
         skip(`only the first ${MAX_PAGES} of ${pageCount} pages were read`);
       }
       const blank = pages.filter((page) => !page.text.trim()).length;
       if (blank > 0) {
         skip(`${blank} ${blank === 1 ? "page has" : "pages have"} no readable text`);
       }
-      for (const page of pages) {
-        if (page.text.length > PAGE_CHARS) {
-          page.text = page.text.slice(0, PAGE_CHARS);
-          skip(`page ${page.page} is very long, so only its first part was read`);
-        }
-      }
-      let kept = 0;
-      while (kept < pages.length && pages[kept].text.length <= room) {
-        room -= pages[kept].text.length;
-        // Here, page by page, so that checking quotes later never keeps the gateway waiting.
-        preparePage(pages[kept]);
-        await nextTurn();
-        params.signal.throwIfAborted();
-        kept += 1;
-      }
-      if (kept < pages.length) {
-        room = 0;
-        skip(
-          kept > 0
-            ? `the files are very long, so only the first ${kept} pages of this one were read`
-            : "the files are very long, so this one was not read",
-        );
-        pages.length = kept;
-        if (kept === 0) {
-          continue;
-        }
+      if (cut > 0) {
+        skip(`${cut} very long ${cut === 1 ? "page was" : "pages were"} read only in part`);
       }
       opened.push({
         ref: `f${opened.length + 1}`,

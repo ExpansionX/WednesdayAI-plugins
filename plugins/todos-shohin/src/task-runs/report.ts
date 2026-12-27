@@ -85,7 +85,8 @@ export function buildReport(draft: unknown, context: ReportContext): ReportResul
   const sources = many(input.sources, "sources", 60).flatMap((entry, index): ReportSource[] => {
     const raw = isRecord(entry) ? entry : {};
     const id = text(raw.id, `sources[${index}].id`, 40);
-    const quote = text(raw.quote, `source ${id} quote`, QUOTE, false);
+    // Too long is already in `mustFix`; the cut only keeps the look-up quick.
+    const quote = text(raw.quote, `source ${id} quote`, QUOTE, false).slice(0, QUOTE);
     const clause = text(raw.clause, `source ${id} clause`, TEXT, false);
     const shared = { id, ...(quote ? { quote } : {}), ...(clause ? { clause } : {}) };
 

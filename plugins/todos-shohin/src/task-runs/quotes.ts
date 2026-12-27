@@ -90,7 +90,11 @@ export function preparePage(page: { text: string }): Squeezed[] {
   let forms = prepared.get(page);
   if (!forms) {
     // Some single characters turn into eighteen, so the length is cut again.
-    const source = page.text.normalize("NFKC").slice(0, PAGE_CHARS);
+    // In pieces, because a long run of loose accents takes far longer than the same text cut up.
+    const source = (page.text.slice(0, PAGE_CHARS).match(/[^]{1,1000}/g) ?? [])
+      .map((piece) => piece.normalize("NFKC"))
+      .join("")
+      .slice(0, PAGE_CHARS);
     // A word split over two lines: "insur-\nance".
     const joined = source.replace(/(\p{L})[-‐]\s+(?=\p{Ll})/gu, "$1");
     forms = [squeeze(source), ...(joined === source ? [] : [squeeze(joined)])];
