@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.0 (2026-12-27)
+
+## What's Changed
+* feat(local-stt): try voices on a phone, or on a home video by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/45
+* feat(todos-shohin): let an agent work on a personal task its owner started by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/47
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.5.0...todos-shohin-v1.6.0
+
 ## 1.5.0 (2026-12-25)
 
 ## What's Changed
