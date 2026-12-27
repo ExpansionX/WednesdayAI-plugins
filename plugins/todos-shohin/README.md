@@ -70,7 +70,7 @@ PR #182). That agent can then add, rename and deactivate the other AI members th
 tools, and give them tokens with this command:
 
 ```sh
-wednesdayai shohin-token legal-specialist --manager main --member Evelyn
+wednesdayai shohin-token legal-specialist --manager main --member Riley
 ```
 
 It makes a read-write token for the member, stores it in `~/.openclaw/.env` as
