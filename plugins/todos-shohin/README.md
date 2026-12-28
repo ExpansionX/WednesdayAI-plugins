@@ -101,6 +101,8 @@ the name in that list.
 - **Which tasks.** Only tasks the agent can see, and never personal ones.
 - **Who sees it.** Everyone in the organization, and an agent can't take it back. Shohin shows it as
   added by the agent's own member, or by the service member for an agent not in `agents`.
+- **Repeats.** The same file, link or comment sent again adds nothing. A comment counts as repeated
+  when it matches the agent's own last one and the work hasn't been sent back since.
 - **The upload key.** Shohin answers a key that works for 15 minutes. The plugin uses it itself: it is
   never shown to the agent or written to the log.
 

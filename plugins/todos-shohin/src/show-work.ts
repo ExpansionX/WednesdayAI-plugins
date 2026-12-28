@@ -61,6 +61,31 @@ function actorOf(ctx: OpenClawPluginToolContext): (TodoActor & { kind: "agent" }
   };
 }
 
+type ShohinComment = {
+  body: string;
+  author: { email: string } | null;
+  authorAgentId: string | null;
+  sendsBack?: boolean;
+};
+
+/** Whether the agent's own last comment already says this, so a run that repeats adds it once. */
+function alreadySaid(
+  comments: ShohinComment[],
+  author: { email: string; agentId: string | null },
+  body: string,
+): boolean {
+  const last = comments.findLastIndex(
+    (entry) =>
+      entry.author?.email.toLowerCase() === author.email &&
+      (entry.authorAgentId?.toLowerCase() ?? null) === author.agentId,
+  );
+  return (
+    comments[last]?.body === body &&
+    // Work that came back since needs a new comment, or Shohin keeps asking for one.
+    !comments.slice(last + 1).some((entry) => entry.sendsBack)
+  );
+}
+
 const isWebAddress = (value: string): boolean =>
   URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
 
@@ -149,13 +174,22 @@ export function createShowWorkTool(params: {
         added.push("link");
       }
       if (comment) {
-        const result = await call(token, "add_comment", {
-          taskId: id,
-          body: comment,
-          ...(own ? {} : { authorAgentId: actor.agentId }),
-        });
+        const thread = await call(token, "list_comments", { taskId: id });
+        const author = {
+          email: (own ?? config.service).email,
+          agentId: own ? null : actor.agentId.toLowerCase(),
+        };
+        const repeated = thread.ok && alreadySaid(thread.data as ShohinComment[], author, comment);
+        const result =
+          !thread.ok || repeated
+            ? thread
+            : await call(token, "add_comment", {
+                taskId: id,
+                body: comment,
+                ...(own ? {} : { authorAgentId: actor.agentId }),
+              });
         if (!result.ok) {
-          warn(`todos-shohin: add_comment refused (${result.code})`);
+          warn(`todos-shohin: a comment was refused (${result.code})`);
           return refuse("invalid-input", "The comment was not added.", added);
         }
         added.push("comment");

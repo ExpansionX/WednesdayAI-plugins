@@ -405,6 +405,10 @@ if (baseUrl && shohinDir && databaseUrl) {
           const id = await make();
           const result = await tool.execute("c1", { id, ...work } as never);
           expect(result.details).toEqual({ ok: true, added: Object.keys(work) });
+          await tool.execute("c2", { id, ...work } as never);
+          const thread = await call(env.SHOHIN_OPS ?? "", "list_comments", { taskId: id });
+          expect(thread).toMatchObject({ ok: true });
+          expect((thread as { data: unknown[] }).data).toHaveLength("comment" in work ? 1 : 0);
           expect(await handIn(id)).not.toHaveProperty("reminder");
         }
         const linked = await provider.forAuthor(ops).update(await make(), {

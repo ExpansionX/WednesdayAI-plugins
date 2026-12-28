@@ -60,12 +60,23 @@ afterEach(async () => {
   await fs.rm(base, { recursive: true, force: true });
 });
 
-function setup(options: { ctx?: object; todo?: object; offer?: object; refuses?: string } = {}) {
+function setup(
+  options: {
+    ctx?: object;
+    todo?: object;
+    offer?: object;
+    refuses?: string;
+    comments?: object[];
+  } = {},
+) {
   const calls: Array<[string, string, Record<string, unknown>]> = [];
   const call = vi.fn(async (token: string, tool: string, args: Record<string, unknown>) => {
     calls.push([token, tool, args]);
     if (tool === options.refuses) {
       return { ok: false as const, code: "NOT_FOUND", error: "Task not found" };
+    }
+    if (tool === "list_comments") {
+      return { ok: true as const, data: options.comments ?? [], replayed: false };
     }
     const data = options.offer ?? { method: "POST", url, headers: { "X-Upload-Key": KEY } };
     return { ok: true as const, data, replayed: false };
@@ -139,13 +150,40 @@ describe("todos_show_work", () => {
     const own = setup();
     await own.run({ comment: "Done. Open the page to check." });
     expect(own.calls).toEqual([
+      ["shn_m", "list_comments", { taskId: "t1" }],
       ["shn_m", "add_comment", { taskId: "t1", body: "Done. Open the page to check." }],
     ]);
     const other = setup({ ctx: { agentId: "research" } });
     await other.run({ comment: "Done." });
     expect(other.calls).toEqual([
+      ["shn_s", "list_comments", { taskId: "t1" }],
       ["shn_s", "add_comment", { taskId: "t1", body: "Done.", authorAgentId: "research" }],
     ]);
+  });
+
+  it("doesn't repeat its own last comment, unless the work came back since", async () => {
+    const by = (email: string, body: string, more = {}) => ({
+      body,
+      author: { email },
+      authorAgentId: null,
+      ...more,
+    });
+    const monday = "monday@ai.shohin.invalid";
+    const mine = by(monday, "Done.");
+    const adds = async (comments: object[], ctx = {}) => {
+      const { run, calls } = setup({ comments, ctx });
+      expect(await run({ comment: "Done." })).toEqual({ ok: true, added: ["comment"] });
+      return calls.some(([, tool]) => tool === "add_comment");
+    };
+    expect(await adds([mine])).toBe(false);
+    expect(await adds([mine, by("alice@example.test", "Thanks")])).toBe(false);
+    expect(await adds([mine, by("alice@example.test", "Fix it", { sendsBack: true })])).toBe(true);
+    expect(await adds([mine, by(monday, "Changed the title.")])).toBe(true);
+    expect(await adds([by("alice@example.test", "Done.")])).toBe(true);
+    // Agents without their own member share one, and are told apart by name.
+    const named = by("svc@example.test", "Done.", { authorAgentId: "research" });
+    expect(await adds([named], { agentId: "research" })).toBe(false);
+    expect(await adds([named], { agentId: "writer" })).toBe(true);
   });
 
   it("adds nothing to a task the agent can't see, or to a personal one", async () => {
