@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.0 (2026-12-28)
+
+## What's Changed
+* test(todos-shohin): only the allowed agent ever says it takes work by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/51
+* feat(todos-shohin): let agents show their work on a task by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/53
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.6.1...todos-shohin-v1.7.0
+
 ## 1.6.1 (2026-12-27)
 
 ## What's Changed
