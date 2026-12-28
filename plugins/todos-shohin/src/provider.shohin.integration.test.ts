@@ -1,10 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runTodoProviderConformance } from "wednesdayai/plugin-sdk/testing";
 import { parseTodosShohinConfig } from "./config.ts";
 import { createShohinTodoProvider } from "./provider.ts";
 import { createShohinCall } from "./shohin-client.ts";
+import { createShowWorkTool } from "./show-work.ts";
 
 // ADR 2712 conformance against a running Shohin (not mocked): every makeProvider() provisions
 // a fresh organization with `prisma/seed-ci.ts`, so each case starts empty, and adds the
@@ -111,7 +115,7 @@ if (baseUrl && shohinDir && databaseUrl) {
       agents: { ops: { email: emails.ops, tokenEnv: "SHOHIN_OPS" } },
     });
     const call = createShohinCall({ baseUrl, timeoutMs: 60_000 });
-    return { env, call, provider: createShohinTodoProvider({ config, call, env }) };
+    return { env, config, call, provider: createShohinTodoProvider({ config, call, env }) };
   };
   // The suite writes as the operator, so as the service member, and Shohin never lets an AI member
   // finish its own work (its ADR-0032). Alice signs that work off.
@@ -351,6 +355,67 @@ if (baseUrl && shohinDir && databaseUrl) {
       expect(await view.forAuthor(alice).update(planned, { status: "todo" })).toMatchObject({
         status: "backlog",
       });
+    });
+
+    it("asks for something to look at, and takes a file, a link or a comment", async () => {
+      const { env, config, call, provider } = await makeOrg();
+      const ops = { kind: "agent" as const, id: "ops" };
+      const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "show-work-live-"));
+      const png = Buffer.from("89504e470d0a1a0a00", "hex");
+      await fs.writeFile(path.join(workspace, "home.png"), png);
+      const warn = vi.fn();
+      const tool = createShowWorkTool({
+        api: {
+          logger: { warn },
+          runtime: {
+            state: { resolveStateDir: () => workspace },
+            todos: {
+              get: async (_actor: unknown, id: string) => ({ todo: await provider.get(id) }),
+              update: (_actor: unknown, id: string, patch: object) =>
+                provider.forAuthor(ops).update(id, patch),
+            },
+          },
+        } as never,
+        config,
+        call,
+        ctx: { agentId: "ops", workspaceDir: workspace } as never,
+        env,
+      });
+      const make = async () =>
+        (
+          await provider.create({
+            title: "Build the home page",
+            status: "in_progress",
+            priority: "medium",
+            ownerPerson: "alice",
+            assigneeAgent: "ops",
+            tags: [],
+            links: [],
+            createdBy: ops,
+          })
+        ).todo.id;
+      const handIn = (id: string) => provider.forAuthor(ops).update(id, { status: "in_review" });
+      try {
+        expect(await handIn(await make())).toHaveProperty("reminder");
+        for (const work of [
+          { file: "home.png" },
+          { link: "https://example.test/home" },
+          { comment: "Done. Open the page to check." },
+        ]) {
+          const id = await make();
+          const result = await tool.execute("c1", { id, ...work } as never);
+          expect(result.details).toEqual({ ok: true, added: Object.keys(work) });
+          expect(await handIn(id)).not.toHaveProperty("reminder");
+        }
+        const linked = await provider.forAuthor(ops).update(await make(), {
+          status: "in_review",
+          links: [{ kind: "url", ref: "home", url: "https://example.test/home" }],
+        });
+        expect(linked).not.toHaveProperty("reminder");
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        await fs.rm(workspace, { recursive: true, force: true });
+      }
     });
 
     it("shows an agent with no person only the unowned tasks it holds", async () => {

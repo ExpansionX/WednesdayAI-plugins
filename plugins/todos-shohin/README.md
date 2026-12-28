@@ -82,6 +82,26 @@ Restart the gateway afterwards. Adding a new agent changes the config, so a gate
 reload restarts by itself. Older tokens keep working until they are revoked, and the command lists
 their ids.
 
+## Let agents show their work
+
+Agents get a tool, `todos_show_work`, that adds a file, a web link or a comment to a work task, so
+people have something to look at when the task comes to them. It needs no settings beyond the ones
+above, and a Shohin that takes files from agents (its ADR-0043). An agent with a fixed tool list needs
+the name in that list.
+
+- **The reminder.** When an agent hands in a task with nothing to look at, Shohin asks for it, and the
+  `todos` answer carries that as `reminder`. The task is handed in all the same. Notes don't count.
+- **Which files.** One PDF, JPEG, PNG or WebP file of up to 10 MB at a time, judged by its content.
+  It must be in the agent's workspace, the gateway's media folder or its temp folder. With
+  `tools.fs.workspaceOnly` only the workspace counts. An agent shared by several people can't send
+  from the temp folder, and sends a chat file only when the person it is helping may open it (SDK
+  contract 2.117). A sandboxed agent can't send files, but can add links and comments.
+- **Which tasks.** Only tasks the agent can see, and never personal ones.
+- **Who sees it.** Everyone in the organization, and an agent can't take it back. Shohin shows it as
+  added by the agent's own member, or by the service member for an agent not in `agents`.
+- **The upload key.** Shohin answers a key that works for 15 minutes. The plugin uses it itself: it is
+  never shown to the agent or written to the log.
+
 ## Let an agent work on a task its owner started
 
 A person can press Start on their own personal task in Shohin, and the agent it is assigned to reads
@@ -163,6 +183,8 @@ Shohin with started tasks. It is off until you add both parts below:
   is saved at that stage instead, with a warning in the gateway log.
 - **Statuses from a newer Shohin.** A task with a status this version doesn't know is left out of
   lists, with one warning in the gateway log. Opening or changing it fails and names the status.
+- **Links and status together.** Links are saved before the task moves, so they stay when Shohin
+  refuses the move. Other fields are saved after it.
 - **Epics, subtasks and time** stay Shohin features.
 
 ## Tests

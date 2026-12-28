@@ -3,6 +3,7 @@ import { registerShohinCli } from "./src/cli.ts";
 import { parseTodosShohinConfig } from "./src/config.ts";
 import { createShohinTodoProvider } from "./src/provider.ts";
 import { createShohinCall } from "./src/shohin-client.ts";
+import { createShowWorkTool, SHOW_WORK_TOOL_NAME } from "./src/show-work.ts";
 import { registerTaskRuns } from "./src/task-runs/index.ts";
 
 const plugin = {
@@ -19,6 +20,9 @@ const plugin = {
     );
     registerShohinCli(api, config);
     registerTaskRuns(api, config, call);
+    api.registerTool((ctx) => createShowWorkTool({ api, config, call, ctx }), {
+      name: SHOW_WORK_TOOL_NAME,
+    });
   },
 };
 
