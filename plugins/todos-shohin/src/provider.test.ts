@@ -510,7 +510,8 @@ describe("todos-shohin provider", () => {
     const asked = () => fakeShohin({}, false, { reminds: true }).provider;
     expect(await asked().forAuthor(agent).update("t1", inReview)).toMatchObject({
       status: "in_review",
-      reminder: expect.stringContaining("todos_show_work"),
+      // Some agents have todos but not the other tool, and Shohin's own tools never reach one.
+      reminder: expect.not.stringMatching(/todos_show_work|add_task_file/),
     });
     const made = await asked().create({
       ...record,

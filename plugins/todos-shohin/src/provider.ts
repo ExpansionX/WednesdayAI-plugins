@@ -122,9 +122,10 @@ const MOVE_REFUSED_CODES = new Set([
   "DEPENDENCY_PROJECT_MISMATCH",
 ]);
 
-// Ours rather than Shohin's words, which name tools that an agent here doesn't have.
+// Ours rather than Shohin's words, which name tools that an agent here doesn't have. It doesn't name
+// todos_show_work: a fixed tool list may leave that out, and the provider can't see the list.
 const NOTHING_TO_SEE =
-  "People will see nothing to look at on this task. Add a file, a link or a comment with todos_show_work now.";
+  "People will see nothing to look at on this task. Add a file or a comment to it if you have a tool for that, or a web link (todos update with links, and the ones it already has). If you can't, say in your reply what you did and how to check it.";
 
 function failure(tool: string, result: ShohinFail): Error {
   if (result.code === "NOT_FOUND") {
