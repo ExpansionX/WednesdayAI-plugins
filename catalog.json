@@ -16,8 +16,8 @@
       "description": "Todos provider (ADR 2712) that keeps WednesdayAI Tasks in a Shohin organization through Shohin's MCP endpoint.",
       "kind": "misc",
       "npmSpec": "@wednesdayai/todos-shohin",
-      "version": "1.6.1",
-      "integrity": "sha512-NJ8UJ5+eJAprDODFZGD33jFvtxkDXeyge65bHd7CKsnep0cT6aqnQ7PBP2peKKDdqmPGY5ADssA8yJJKFB3BXA=="
+      "version": "1.7.0",
+      "integrity": "sha512-tmMlyiSlD/M3iYyFOAO49t0uoza3/DuQsrnWmKMXtLJ+cB0UmL2nFRgoczlxLgfmNxU30ImF/thMNzISsaDzDA=="
     }
   ]
 }
