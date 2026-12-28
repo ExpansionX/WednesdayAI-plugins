@@ -95,6 +95,8 @@ export async function readWorkFile(params: {
   ) {
     throw new WorkFileError("Can't read that file. Use a file in your workspace.");
   }
+  // A folder on the way can be swapped for a link between the check and the open, so the open file
+  // must still be the one at the checked path.
   const handle = await fs
     .open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
     .catch(() => {
@@ -102,6 +104,13 @@ export async function readWorkFile(params: {
     });
   try {
     const stat = await handle.stat();
+    const [now, there] = await Promise.all([
+      fs.realpath(real).catch(() => undefined),
+      fs.lstat(real).catch(() => undefined),
+    ]);
+    if (now !== real || there?.ino !== stat.ino || there.dev !== stat.dev) {
+      throw new WorkFileError("Can't read that file. Use a file in your workspace.");
+    }
     if (!stat.isFile() || stat.size === 0) {
       throw new WorkFileError("That is empty or not a file.");
     }

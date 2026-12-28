@@ -237,6 +237,22 @@ describe("todos_show_work", () => {
       expect(await refused({}, path.join(base, "nothing.png"))).toBe(outside);
     });
 
+    it("refuses a file whose folder is swapped for a link after the check", async () => {
+      const out = path.join(workspace, "out");
+      const elsewhere = path.join(base, "elsewhere");
+      for (const folder of [out, elsewhere]) {
+        await fs.mkdir(folder);
+        await fs.writeFile(path.join(folder, "a.png"), PNG);
+      }
+      // Core's check is the last step before the open.
+      const mayOpenFile = async () => {
+        await fs.rename(out, path.join(workspace, "moved"));
+        await fs.symlink(elsewhere, out);
+        return true;
+      };
+      await refused({ mayOpenFile }, "out/a.png");
+    });
+
     it("refuses what isn't a PDF or picture, whatever its name", async () => {
       await fs.writeFile(path.join(workspace, "notes.png"), "TOKEN=abc");
       expect(await refused({}, "notes.png")).toMatch(/Only PDF/);

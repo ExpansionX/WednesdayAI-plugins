@@ -603,6 +603,12 @@ export function createShohinTodoProvider(params: {
             "only its owner can edit this task; you can change its status or add a note",
           );
         }
+        // Links go before any move Shohin can refuse: they are the work to look at, and Shohin
+        // checks for them when the task goes into review.
+        if (target !== undefined && details.links !== undefined) {
+          await run(token, "update_task", { taskId: id, links: details.links });
+          delete details.links;
+        }
         let status = task.status as ShohinStatus;
         // Shohin starts an Inbox task only once it has a project, so that move comes first. An
         // `inbox` status can't enter a project; "no project" leaves the task where it is.
@@ -616,14 +622,9 @@ export function createShohinTodoProvider(params: {
           await run(token, "move_task", { taskId: id, projectId: patch.projectId, status });
         }
         // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
-        // runs before the field edits. Links go first: they are the work to look at, and Shohin
-        // checks for them when the task goes into review.
+        // runs before the field edits.
         const work = { asked: false };
         if (target !== undefined) {
-          if (details.links !== undefined) {
-            await run(token, "update_task", { taskId: id, links: details.links });
-            delete details.links;
-          }
           await walkStatus(token, id, status, target, work);
         }
         if (Object.keys(details).length > 0) {

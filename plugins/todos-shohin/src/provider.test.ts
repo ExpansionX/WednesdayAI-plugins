@@ -584,6 +584,16 @@ describe("todos-shohin provider", () => {
       ]);
     });
 
+    it("saves links before the move out of the Inbox", async () => {
+      const { provider, changes } = fakeShohin(inbox);
+      const links = [{ kind: "url", ref: "r", url: "https://example.test/r" }];
+      await provider.update("t1", { status: "todo", projectId: "p1", links });
+      expect(changes()).toEqual([
+        ["update_task", { taskId: "t1", links }],
+        ["move_task", { taskId: "t1", projectId: "p1", status: "todo" }],
+      ]);
+    });
+
     it("moves an Inbox task into a project as backlog, and a planned one still in Planning", async () => {
       const moved = async (start: Record<string, unknown>) => {
         const { provider, changes } = fakeShohin(start);
