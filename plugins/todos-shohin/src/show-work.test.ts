@@ -123,6 +123,18 @@ describe("todos_show_work", () => {
     expect(again.todos.update).not.toHaveBeenCalled();
   });
 
+  it("keeps a link that was added while the file was being sent", async () => {
+    const { run, todos } = setup();
+    const other = { kind: "url", ref: "b", url: "https://example.test/b" };
+    todos.get
+      .mockResolvedValueOnce({ todo: { id: "t1", links: [] } })
+      .mockResolvedValueOnce({ todo: { id: "t1", links: [other] } } as never);
+    await run({ file: "home.png", link: "https://example.test/a" });
+    expect(todos.update).toHaveBeenCalledWith(expect.anything(), "t1", {
+      links: [other, expect.objectContaining({ url: "https://example.test/a" })],
+    });
+  });
+
   it("comments as the agent's member, or by name through the service member", async () => {
     const own = setup();
     await own.run({ comment: "Done. Open the page to check." });
@@ -219,7 +231,7 @@ describe("todos_show_work", () => {
     it("keeps to the workspace when the agent's own file tools do", async () => {
       const tools = { fs: { workspaceOnly: true } };
       await refused({ config: { tools } }, chatFile());
-      await refused({ config: { agents: { list: [{ id: "main", tools }] } } }, chatFile());
+      await refused({ config: { agents: { list: [{ id: "Main", tools }] } } }, chatFile());
       const { run } = setup({ ctx: { config: { tools } } });
       expect(await run({ file: "home.png" })).toMatchObject({ ok: true });
     });

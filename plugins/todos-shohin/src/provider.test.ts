@@ -519,6 +519,12 @@ describe("todos-shohin provider", () => {
       createdBy: agent,
     });
     expect(made.todo).toHaveProperty("reminder");
+    // Shohin asks on the way into review, then refuses to let an agent finish its own work.
+    const finished = await fakeShohin({}, false, {
+      reminds: true,
+      refuses: "done",
+    }).provider.create({ ...record, status: "done", ownerPerson: null, createdBy: agent });
+    expect(finished.todo).toMatchObject({ status: "in_review", reminder: expect.any(String) });
     expect(await asked().update("t1", inReview)).not.toHaveProperty("reminder");
     const shown = fakeShohin({}).provider.forAuthor(agent);
     expect(await shown.update("t1", inReview)).not.toHaveProperty("reminder");

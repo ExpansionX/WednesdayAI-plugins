@@ -91,6 +91,8 @@ the name in that list.
 
 - **The reminder.** When an agent hands in a task with nothing to look at, Shohin asks for it, and the
   `todos` answer carries that as `reminder`. The task is handed in all the same. Notes don't count.
+  The answer to a refused move has no reminder: an agent that completes its own task leaves it in
+  review and gets only an error, so it should hand work in with `in_review`.
 - **Which files.** One PDF, JPEG, PNG or WebP file of up to 10 MB at a time, judged by its content.
   It must be in the agent's workspace, the gateway's media folder or its temp folder. With
   `tools.fs.workspaceOnly` only the workspace counts. An agent shared by several people can't send

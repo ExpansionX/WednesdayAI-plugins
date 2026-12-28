@@ -135,11 +135,13 @@ export function createShowWorkTool(params: {
         added.push("file");
       }
       if (link) {
-        if (!todo.links.some((entry) => entry.url === link)) {
+        // Shohin replaces the whole list, and an upload may have taken a while: read it again.
+        const { links } = (await api.runtime.todos.get(actor, id)).todo;
+        if (!links.some((entry) => entry.url === link)) {
           const label = said("linkLabel").slice(0, MAX_NAME);
           await api.runtime.todos.update(actor, id, {
             links: [
-              ...todo.links,
+              ...links,
               { kind: "url", ref: link.slice(0, 512), url: link, ...(label ? { label } : {}) },
             ],
           });
@@ -179,6 +181,8 @@ export function createShowWorkTool(params: {
     label: "Show work",
     description: DESCRIPTION,
     parameters: PARAMETERS,
+    // Two links added at once would each write the list without the other.
+    executionMode: "sequential",
     execute,
   } as unknown as AnyAgentTool;
 }

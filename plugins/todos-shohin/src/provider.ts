@@ -292,16 +292,17 @@ export function createShohinTodoProvider(params: {
     return mapped;
   }
 
-  /** Answers whether Shohin asked for something to look at when the task went into review. */
+  /** Sets `work.asked` when Shohin asks for something to look at, also if a later step is refused. */
   async function walkStatus(
     token: string,
     taskId: string,
     from: ShohinStatus,
     to: ShohinStatus,
-  ): Promise<boolean> {
+    work: { asked: boolean },
+  ): Promise<void> {
     let current = from;
     if (current === to) {
-      return false;
+      return;
     }
     if (isShohinTerminal(current)) {
       const reopened = (await run(token, "reopen_task", { taskId })).data as ShohinTask;
@@ -309,15 +310,13 @@ export function createShohinTodoProvider(params: {
       // Shohin reopens unplanned work into Planning, and a note without a project into the Inbox.
       // That is as open as it gets here, so asking for `todo` ends there instead of failing.
       if (to === "todo" && fromShohinStatus(current) === "backlog") {
-        return false;
+        return;
       }
     }
-    let asked = false;
     for (const step of transitionPath(current, to)) {
       const { data } = await run(token, "transition_task", { taskId, status: step });
-      asked = Boolean((data as { reminder?: unknown }).reminder);
+      work.asked = Boolean((data as { reminder?: unknown }).reminder);
     }
-    return asked;
   }
 
   /** Only an agent can act on it, so the Tasks panel never shows it. */
@@ -618,13 +617,13 @@ export function createShohinTodoProvider(params: {
         // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
         // runs before the field edits. Links go first: they are the work to look at, and Shohin
         // checks for them when the task goes into review.
-        let asked = false;
+        const work = { asked: false };
         if (target !== undefined) {
           if (details.links !== undefined) {
             await run(token, "update_task", { taskId: id, links: details.links });
             delete details.links;
           }
-          asked = await walkStatus(token, id, status, target);
+          await walkStatus(token, id, status, target, work);
         }
         if (Object.keys(details).length > 0) {
           await run(token, "update_task", { taskId: id, ...details });
@@ -636,7 +635,7 @@ export function createShohinTodoProvider(params: {
           }
         }
         const fresh = await getTask(id);
-        return fresh ? reminded(await toTodo(fresh, personal), asked, author) : null;
+        return fresh ? reminded(await toTodo(fresh, personal), work.asked, author) : null;
       },
 
       async createProject(input) {
@@ -737,14 +736,9 @@ export function createShohinTodoProvider(params: {
           const replay = (await getTask(createdTask.id)) ?? createdTask;
           return { todo: await toTodo(replay, personal), created: false };
         }
-        let asked = false;
+        const work = { asked: false };
         try {
-          asked = await walkStatus(
-            token,
-            createdTask.id,
-            createdTask.status as ShohinStatus,
-            target,
-          );
+          await walkStatus(token, createdTask.id, createdTask.status as ShohinStatus, target, work);
         } catch (error) {
           // The task exists by now, so failing would make the caller create it again. Shohin may
           // refuse the last step (an AI member can't sign off its own work): answer what it became.
@@ -757,7 +751,7 @@ export function createShohinTodoProvider(params: {
         }
         const fresh = target === createdTask.status ? createdTask : await getTask(createdTask.id);
         const todo = await toTodo(fresh ?? createdTask, personal);
-        return { todo: reminded(todo, asked, input.createdBy), created: true };
+        return { todo: reminded(todo, work.asked, input.createdBy), created: true };
       },
 
       async addNote(todoId, note: { author: TodoAuthor; text: string }) {

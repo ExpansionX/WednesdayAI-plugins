@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
+  normalizeAgentId,
   resolvePreferredOpenClawTmpDir,
   type OpenClawPluginToolContext,
 } from "wednesdayai/plugin-sdk";
@@ -22,7 +23,10 @@ type FileContext = Pick<
 
 /** The agent's `tools.fs.workspaceOnly`, which also limits what its read tool opens. */
 function workspaceOnly(ctx: FileContext, agentId: string): boolean {
-  const own = ctx.config?.agents?.list?.find((agent) => agent.id === agentId);
+  // Config may spell an id in any case; the running agent's id is always normalized.
+  const own = ctx.config?.agents?.list?.find(
+    (agent) => normalizeAgentId(agent.id) === normalizeAgentId(agentId),
+  );
   return (own?.tools?.fs?.workspaceOnly ?? ctx.config?.tools?.fs?.workspaceOnly) === true;
 }
 
