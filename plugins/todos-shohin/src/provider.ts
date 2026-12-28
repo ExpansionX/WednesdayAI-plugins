@@ -43,6 +43,8 @@ type PersonalTodo = Todo & { personal?: true };
 type PersonalProject = TodoProject & { personal?: true };
 // Since SDK contract 2.109: whose project it is, and where a personal task goes by default.
 type LabelledProject = PersonalProject & { companyName?: string | null; isDefault?: true };
+// Core's todos tool answers the todo it gets, so an agent reads this without a change to the contract.
+type RemindedTodo = Todo & { reminder?: string };
 type PersonalQuery = TodoListQuery & { personal?: boolean };
 
 type ShohinPerson = { id: string; email: string } | null;
@@ -119,6 +121,11 @@ const MOVE_REFUSED_CODES = new Set([
   "INVALID_HIERARCHY",
   "DEPENDENCY_PROJECT_MISMATCH",
 ]);
+
+// Ours rather than Shohin's words, which name tools that an agent here doesn't have. It doesn't name
+// todos_show_work: a fixed tool list may leave that out, and the provider can't see the list.
+const NOTHING_TO_SEE =
+  "People will see nothing to look at on this task. Add a file or a comment to it if you have a tool for that, or a web link (todos update with links, and the ones it already has). If you can't, say in your reply what you did and how to check it.";
 
 function failure(tool: string, result: ShohinFail): Error {
   if (result.code === "NOT_FOUND") {
@@ -286,11 +293,13 @@ export function createShohinTodoProvider(params: {
     return mapped;
   }
 
+  /** Sets `work.asked` when Shohin asks for something to look at, also if a later step is refused. */
   async function walkStatus(
     token: string,
     taskId: string,
     from: ShohinStatus,
     to: ShohinStatus,
+    work: { asked: boolean },
   ): Promise<void> {
     let current = from;
     if (current === to) {
@@ -306,9 +315,14 @@ export function createShohinTodoProvider(params: {
       }
     }
     for (const step of transitionPath(current, to)) {
-      await run(token, "transition_task", { taskId, status: step });
+      const { data } = await run(token, "transition_task", { taskId, status: step });
+      work.asked = Boolean((data as { reminder?: unknown }).reminder);
     }
   }
+
+  /** Only an agent can act on it, so the Tasks panel never shows it. */
+  const reminded = (todo: Todo, asked: boolean, author: TodoAuthor): RemindedTodo =>
+    asked && author.kind === "agent" ? { ...todo, reminder: NOTHING_TO_SEE } : todo;
 
   async function assignmentArgs(
     patch: { assigneePerson?: string | null; assigneeAgent?: string | null },
@@ -589,6 +603,12 @@ export function createShohinTodoProvider(params: {
             "only its owner can edit this task; you can change its status or add a note",
           );
         }
+        // Links go before any move Shohin can refuse: they are the work to look at, and Shohin
+        // checks for them when the task goes into review.
+        if (target !== undefined && details.links !== undefined) {
+          await run(token, "update_task", { taskId: id, links: details.links });
+          delete details.links;
+        }
         let status = task.status as ShohinStatus;
         // Shohin starts an Inbox task only once it has a project, so that move comes first. An
         // `inbox` status can't enter a project; "no project" leaves the task where it is.
@@ -603,8 +623,9 @@ export function createShohinTodoProvider(params: {
         }
         // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
         // runs before the field edits.
+        const work = { asked: false };
         if (target !== undefined) {
-          await walkStatus(token, id, status, target);
+          await walkStatus(token, id, status, target, work);
         }
         if (Object.keys(details).length > 0) {
           await run(token, "update_task", { taskId: id, ...details });
@@ -616,7 +637,7 @@ export function createShohinTodoProvider(params: {
           }
         }
         const fresh = await getTask(id);
-        return fresh ? toTodo(fresh, personal) : null;
+        return fresh ? reminded(await toTodo(fresh, personal), work.asked, author) : null;
       },
 
       async createProject(input) {
@@ -717,8 +738,9 @@ export function createShohinTodoProvider(params: {
           const replay = (await getTask(createdTask.id)) ?? createdTask;
           return { todo: await toTodo(replay, personal), created: false };
         }
+        const work = { asked: false };
         try {
-          await walkStatus(token, createdTask.id, createdTask.status as ShohinStatus, target);
+          await walkStatus(token, createdTask.id, createdTask.status as ShohinStatus, target, work);
         } catch (error) {
           // The task exists by now, so failing would make the caller create it again. Shohin may
           // refuse the last step (an AI member can't sign off its own work): answer what it became.
@@ -730,7 +752,8 @@ export function createShohinTodoProvider(params: {
           );
         }
         const fresh = target === createdTask.status ? createdTask : await getTask(createdTask.id);
-        return { todo: await toTodo(fresh ?? createdTask, personal), created: true };
+        const todo = await toTodo(fresh ?? createdTask, personal);
+        return { todo: reminded(todo, work.asked, input.createdBy), created: true };
       },
 
       async addNote(todoId, note: { author: TodoAuthor; text: string }) {

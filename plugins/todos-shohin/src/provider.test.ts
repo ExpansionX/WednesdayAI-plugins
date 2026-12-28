@@ -219,6 +219,7 @@ describe("todos-shohin provider", () => {
       rows?: Array<Record<string, unknown>>;
       reopensTo?: string;
       refuses?: string;
+      reminds?: boolean;
     } = {},
   ) {
     const task: Record<string, unknown> = {
@@ -284,6 +285,9 @@ describe("todos-shohin provider", () => {
       }
       if (tool === "transition_task") {
         task.status = args.status;
+        if (options.reminds && args.status === "in-review") {
+          return ok({ ...task, reminder: "Add a picture or PDF (add_task_file)" });
+        }
       }
       if (tool === "reopen_task") {
         task.status = options.reopensTo ?? "todo";
@@ -487,6 +491,46 @@ describe("todos-shohin provider", () => {
     expect(order).toEqual(["transition_task", "update_task"]);
   });
 
+  it("saves links before the move, so a refused one keeps them", async () => {
+    const { provider, changes } = fakeShohin({}, false, { refuses: "in-review" });
+    const links = [{ kind: "url", ref: "r", url: "https://example.test/r" }];
+    await expect(
+      provider.update("t1", { status: "in_review", links, title: "y" }),
+    ).rejects.toMatchObject({ code: "invalid-input" });
+    expect(changes()).toEqual([
+      ["update_task", { taskId: "t1", links }],
+      ["transition_task", { taskId: "t1", status: "in-progress" }],
+      ["transition_task", { taskId: "t1", status: "in-review" }],
+    ]);
+  });
+
+  it("tells an agent, and nobody else, that people will see nothing to look at", async () => {
+    const agent = { kind: "agent" as const, id: "main" };
+    const inReview = { status: "in_review" as const };
+    const asked = () => fakeShohin({}, false, { reminds: true }).provider;
+    expect(await asked().forAuthor(agent).update("t1", inReview)).toMatchObject({
+      status: "in_review",
+      // Some agents have todos but not the other tool, and Shohin's own tools never reach one.
+      reminder: expect.not.stringMatching(/todos_show_work|add_task_file/),
+    });
+    const made = await asked().create({
+      ...record,
+      ...inReview,
+      ownerPerson: null,
+      createdBy: agent,
+    });
+    expect(made.todo).toHaveProperty("reminder");
+    // Shohin asks on the way into review, then refuses to let an agent finish its own work.
+    const finished = await fakeShohin({}, false, {
+      reminds: true,
+      refuses: "done",
+    }).provider.create({ ...record, status: "done", ownerPerson: null, createdBy: agent });
+    expect(finished.todo).toMatchObject({ status: "in_review", reminder: expect.any(String) });
+    expect(await asked().update("t1", inReview)).not.toHaveProperty("reminder");
+    const shown = fakeShohin({}).provider.forAuthor(agent);
+    expect(await shown.update("t1", inReview)).not.toHaveProperty("reminder");
+  });
+
   it("leaves work Shohin won't let its author finish in review", async () => {
     const own = fakeShohin({}, false, { refuses: "done" });
     const { todo, created } = await own.provider.create({
@@ -537,6 +581,16 @@ describe("todos-shohin provider", () => {
       expect(changes()).toEqual([
         ["move_task", { taskId: "t1", projectId: "p1", status: "todo" }],
         ["transition_task", { taskId: "t1", status: "in-progress" }],
+      ]);
+    });
+
+    it("saves links before the move out of the Inbox", async () => {
+      const { provider, changes } = fakeShohin(inbox);
+      const links = [{ kind: "url", ref: "r", url: "https://example.test/r" }];
+      await provider.update("t1", { status: "todo", projectId: "p1", links });
+      expect(changes()).toEqual([
+        ["update_task", { taskId: "t1", links }],
+        ["move_task", { taskId: "t1", projectId: "p1", status: "todo" }],
       ]);
     });
 
