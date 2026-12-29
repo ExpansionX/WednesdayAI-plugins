@@ -122,11 +122,11 @@ are the action items.
   and a due date, read the answers and comments, add an action item to an epic, and comment.
 - **What it can't do.** Answer or close a decision, change one that was answered, or move or delete
   anything. People answer in Shohin.
-- **Which projects.** Work projects only. It refuses personal ones, and decisions on a personal task
-  that was handed to the agent.
+- **Which projects.** Work projects. In a direct chat with someone whose `personalAgents` names the
+  agent, also that person's personal projects, with their token; comments there still name the agent.
 - **In which chats.** A direct chat with someone in `people`, and runs that nobody sent, such as a
   scheduled meeting. Never in a group chat.
-- **Whose name.** The agent's own member, never the service member. An agent without an entry in
+- **Whose name.** In work projects, the agent's own member, never the service member. An agent without an entry in
   `agents` doesn't get the tool, and the gateway log says so.
 - **Repeats.** An epic, question or action item with the same title in the same place isn't made
   twice.

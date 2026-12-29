@@ -87,7 +87,7 @@
     },
     "planningAgents": {
       "label": "Agents that keep epics and decisions",
-      "help": "Agent ids that get the shohin_planning tool, for work projects only. Each needs its own entry under Agents. Unset: no agent gets it."
+      "help": "Agent ids that get the shohin_planning tool, for work projects, and for the personal projects of a person whose personalAgents names them, in a direct chat. Each needs its own entry under Agents. Unset: no agent gets it."
     },
     "defaultProjectId": {
       "label": "Default project",
