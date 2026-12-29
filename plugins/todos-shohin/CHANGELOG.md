@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.0 (2026-12-29)
+
+## What's Changed
+* docs(agents): add the build-small rule by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/59
+* feat(todos-shohin): save an agent's task without a project in the person's own Inbox by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/60
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.8.1...todos-shohin-v1.9.0
+
 ## 1.8.1 (2026-12-29)
 
 ## What's Changed
