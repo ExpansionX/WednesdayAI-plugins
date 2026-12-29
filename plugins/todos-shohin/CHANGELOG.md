@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10.0 (2026-12-29)
+
+## What's Changed
+* feat(todos-shohin): follow each person's My agents switches in Shohin by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/62
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.9.0...todos-shohin-v1.10.0
+
 ## 1.9.0 (2026-12-29)
 
 ## What's Changed
