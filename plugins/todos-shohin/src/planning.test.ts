@@ -33,7 +33,7 @@ const MEMBERS = [
   { id: "m-monday", label: "Monday (AI)", email: "monday@ai.shohin.invalid" },
 ];
 
-function setup(answers: Record<string, unknown> = {}, ctx: object = {}) {
+function setup(answers: Record<string, unknown> = {}, ctx: object = {}, settings: object = raw) {
   const calls: Array<[string, string, Record<string, unknown>]> = [];
   const data: Record<string, unknown> = {
     get_project: WORK,
@@ -47,7 +47,7 @@ function setup(answers: Record<string, unknown> = {}, ctx: object = {}) {
   const warn = vi.fn();
   const tool = createPlanningTool({
     api: { logger: { warn } } as never,
-    config: parseTodosShohinConfig(raw),
+    config: parseTodosShohinConfig(settings),
     call: async (token, name, args) => {
       calls.push([token, name, args]);
       const found = name in data ? data[name] : { id: "new" };
@@ -272,6 +272,17 @@ describe("shohin_planning", () => {
         { use: "main", name: "Monday (AI)" },
       ],
     });
+  });
+
+  it("goes by member id for an agent that shares a person's key", async () => {
+    const agents = { ...raw.agents, alice: { email: "bot@ai.shohin.invalid", tokenEnv: "BOT" } };
+    const bot = { id: "m-bot", label: "Alice (AI)", email: "bot@ai.shohin.invalid" };
+    const { run, writes } = setup({ list_assignees: [...MEMBERS, bot] }, {}, { ...raw, agents });
+    expect(await run({ action: "members" })).toMatchObject({
+      members: [{ use: "alice" }, { use: "main" }, { use: "m-bot" }],
+    });
+    await run({ action: "add_action", epicId: "e1", title: "x", assignee: "m-bot" });
+    expect(writes()[0]?.[2]).toMatchObject({ assigneeId: "m-bot" });
   });
 
   it("doesn't say the same thing twice in a row", async () => {

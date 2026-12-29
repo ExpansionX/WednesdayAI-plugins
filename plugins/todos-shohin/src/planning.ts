@@ -59,16 +59,19 @@ const PARAMETERS = {
     epicId: text("Epic id.", 200),
     decisionId: text("Decision id.", 200),
     title: text("Epic or action item title, or the question to ask.", 500),
-    text: text("Markdown text.", 20_000),
-    options: list("Answers to choose from. On edit_question they replace the whole list.", {
-      type: "object",
-      additionalProperties: false,
-      required: ["label"],
-      properties: {
-        label: text("The answer.", 200),
-        notes: text("What it means.", 2000),
+    text: text("Markdown text. Leaving it out or empty keeps what is there.", 20_000),
+    options: list(
+      "Answers to choose from. On edit_question they replace the whole list; an empty list changes nothing.",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["label"],
+        properties: {
+          label: text("The answer.", 200),
+          notes: text("What it means.", 2000),
+        },
       },
-    }),
+    ),
     owner: text(
       "Who should answer: a person key, agent id or member id. Default on ask: the person you are helping.",
       200,
@@ -443,9 +446,11 @@ export function createPlanningTool(params: {
       }
       case "members": {
         const keys = new Map(
-          [...Object.entries(config.people), ...Object.entries(config.agents)].map(
-            ([key, { email }]) => [email, key],
-          ),
+          [
+            ...Object.entries(config.people),
+            // memberId() reads a shared key as the person, so such an agent goes by member id.
+            ...Object.entries(config.agents).filter(([key]) => !Object.hasOwn(config.people, key)),
+          ].map(([key, { email }]) => [email, key]),
         );
         return {
           members: (await members())
