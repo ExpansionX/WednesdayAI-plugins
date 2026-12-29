@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.1 (2026-12-29)
+
+## What's Changed
+* fix(todos-shohin): let a planning agent use a person's own projects in their direct chat by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/57
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.8.0...todos-shohin-v1.8.1
+
 ## 1.8.0 (2026-12-29)
 
 ## What's Changed
