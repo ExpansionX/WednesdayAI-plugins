@@ -698,7 +698,6 @@ describe("personal projects", () => {
       alice: {
         email: "alice@example.test",
         tokenEnv: "SHOHIN_ALICE",
-        personalAgents: ["main"],
       },
     },
     agents: { main: { email: "monday@ai.test", tokenEnv: "SHOHIN_MAIN" } },
@@ -724,12 +723,15 @@ describe("personal projects", () => {
     links: [],
   });
 
+  const MONDAY_ON = { id: "u-main", name: "Monday", email: "Monday@ai.test", on: true };
+
   /** Like Shohin: only Alice's token reaches the personal project and its task. */
   function fakeShohin(
     options: {
       move?: { code: string; error: string };
       projects?: Array<Record<string, unknown> & { kind: string }>;
       inbox?: Awaited<ReturnType<ShohinCall>>;
+      myAgents?: Awaited<ReturnType<ShohinCall>> | Error;
     } = {},
   ) {
     const calls: Array<{ token: string; tool: string; args: Record<string, unknown> }> = [];
@@ -741,6 +743,11 @@ describe("personal projects", () => {
       switch (tool) {
         case "list_assignees":
           return ok([who, { id: "u-main", email: "monday@ai.test" }]);
+        case "list_my_agents":
+          if (options.myAgents instanceof Error) {
+            throw options.myAgents;
+          }
+          return options.myAgents ?? ok({ agents: mine ? [MONDAY_ON] : [] });
         case "list_projects": {
           if (options.projects) {
             const wanted = args.scope === "personal";
@@ -802,12 +809,44 @@ describe("personal projects", () => {
   const visibility = { ownerPerson: "alice" };
   const monday = { kind: "agent", id: "main" } as const;
 
-  it("opens them to the person and the agents they let in", () => {
-    const { provider } = fakeShohin();
-    expect(provider.forPersonal({ person: "alice" })).toBeDefined();
-    expect(provider.forPersonal({ person: "alice", agentId: "main" })).toBeDefined();
-    expect(provider.forPersonal({ person: "alice", agentId: "legal" })).toBeUndefined();
+  it("opens them to the person and the agents they switched on, asking Shohin once", async () => {
+    const { calls, provider } = fakeShohin();
+    const asked = () => calls.filter((entry) => entry.tool === "list_my_agents");
+    expect(await provider.forPersonal({ person: "alice" })?.get("private")).not.toBeNull();
+    expect(asked()).toEqual([]);
+    const view = provider.forPersonal({ person: "alice", agentId: "main" })!;
+    expect(await view.get("private")).toMatchObject({ personal: true });
+    await view.forAuthor(monday).update("private", { title: "x" });
+    expect(asked()).toEqual([{ token: "alice", tool: "list_my_agents", args: {} }]);
     expect(provider.forPersonal({ person: "bob" })).toBeUndefined();
+  });
+
+  const answer = (...agents: object[]) => ({
+    ok: true as const,
+    data: { agents },
+    replayed: false,
+  });
+  it.each([
+    ["switched off", "main", answer({ ...MONDAY_ON, on: false })],
+    ["not in the list", "main", answer({ ...MONDAY_ON, email: "other@ai.test" })],
+    ["without its own member", "legal", answer(MONDAY_ON)],
+    ["when Shohin refuses", "main", { ok: false as const, code: "ERROR", error: "Unknown tool" }],
+    ["when the answer makes no sense", "main", { ok: true as const, data: [], replayed: false }],
+    ["when Shohin is away", "main", new Error("HTTP 503")],
+  ])("shows an agent only work: %s", async (_why, agentId, myAgents) => {
+    const { calls, provider } = fakeShohin({ myAgents });
+    const view = provider.forPersonal({ person: "alice", agentId })!;
+    const ids = async (query: { personal?: boolean }) =>
+      (await view.list({ visibility, ...query })).items.map((row) => row.id);
+    expect(await ids({})).toEqual(["shared"]);
+    expect(await ids({ personal: true })).toEqual([]);
+    expect(await view.get("private")).toBeNull();
+    expect(await view.getProject("home")).toBeNull();
+    expect((await view.listProjects(visibility)).map((row) => row.id)).toEqual(["site"]);
+    const author = { kind: "agent", id: agentId } as const;
+    expect(await view.forAuthor(author).update("private", { title: "x" })).toBeNull();
+    const asAlice = calls.filter((entry) => entry.token === "alice").map((entry) => entry.tool);
+    expect(asAlice.filter((tool) => tool !== "list_my_agents")).toEqual([]);
   });
 
   it("lists nothing personal in the plain provider", async () => {
@@ -1109,13 +1148,15 @@ describe("personal projects", () => {
     const theirs = { ...task("theirs", "secret"), delegated: true };
     const call = async (_token: string, tool: string) => {
       const data =
-        tool === "list_tasks"
-          ? { tasks: [theirs, task("mine", "home")], nextCursor: "next" }
-          : tool === "get_task"
-            ? theirs
-            : tool === "list_projects"
-              ? [{ id: "home", name: "Home", kind: "personal", status: "active" }]
-              : [who];
+        tool === "list_my_agents"
+          ? { agents: [MONDAY_ON] }
+          : tool === "list_tasks"
+            ? { tasks: [theirs, task("mine", "home")], nextCursor: "next" }
+            : tool === "get_task"
+              ? theirs
+              : tool === "list_projects"
+                ? [{ id: "home", name: "Home", kind: "personal", status: "active" }]
+                : [who];
       return { ok: true as const, data, replayed: false };
     };
     const provider = createShohinTodoProvider({ config: personalConfig, call, env });
@@ -1137,15 +1178,12 @@ describe("personal projects", () => {
     expect(await helped.addNote("theirs", { author: monday, text: "x" })).toBeNull();
   });
 
-  it("refuses a personalAgents value that is not a list of agent ids", () => {
-    const parse = (personalAgents: unknown) =>
-      parseTodosShohinConfig({
-        baseUrl: "https://shohin.test",
-        service: { email: "svc@example.test", tokenEnv: "A" },
-        people: { alice: { email: "a@example.test", tokenEnv: "B", personalAgents } },
-      });
-    expect(() => parse("main")).toThrow(/personalAgents/);
-    expect(() => parse(["main", ""])).toThrow(/personalAgents/);
-    expect(parse([" main "]).people.alice?.personalAgents).toEqual(["main"]);
+  it("still loads a config with the old personalAgents, and ignores it", () => {
+    const config = parseTodosShohinConfig({
+      baseUrl: "https://shohin.test",
+      service: { email: "svc@example.test", tokenEnv: "A" },
+      people: { alice: { email: "a@example.test", tokenEnv: "B", personalAgents: ["main"] } },
+    });
+    expect(config.people.alice).toEqual({ email: "a@example.test", tokenEnv: "B" });
   });
 });

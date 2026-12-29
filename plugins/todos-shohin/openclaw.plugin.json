@@ -75,7 +75,7 @@
     },
     "people": {
       "label": "People",
-      "help": "Per person key (session.identityLinks): their Shohin email and the env var holding their shn_ user token. A task is owned by the person it was requested by. personalAgents lists the agent ids that may also see and change the person's personal projects while helping them; without it only the person can."
+      "help": "Per person key (session.identityLinks): their Shohin email and the env var holding their shn_ user token. A task is owned by the person it was requested by. personalAgents is no longer used: each person switches agents on for their personal projects under My agents in Shohin."
     },
     "agents": {
       "label": "Agents",
@@ -87,7 +87,7 @@
     },
     "planningAgents": {
       "label": "Agents that keep epics and decisions",
-      "help": "Agent ids that get the shohin_planning tool, for work projects, and for the personal projects of a person whose personalAgents names them, in a direct chat. Each needs its own entry under Agents. Unset: no agent gets it."
+      "help": "Agent ids that get the shohin_planning tool, for work projects, and for the personal projects of a person who switched them on under My agents in Shohin, in a direct chat. Each needs its own entry under Agents. Unset: no agent gets it."
     },
     "defaultProjectId": {
       "label": "Default project",

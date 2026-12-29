@@ -144,15 +144,13 @@ describe("shohin_planning", () => {
   });
 
   describe("in a direct chat with someone who let the agent in", () => {
-    const settings = {
-      ...raw,
-      people: { alice: { ...raw.people.alice, personalAgents: ["main"] } },
-    };
+    const agents = (on: boolean) => ({ agents: [{ email: "monday@ai.shohin.invalid", on }] });
+    const letIn = { list_my_agents: agents(true) };
     const direct = { runtimeIdentity: { agentId: "main", peerKind: "direct" } };
-    const personal = { get_epic: { ...EPIC, project: PERSONAL }, get_project: PERSONAL };
+    const personal = { ...letIn, get_epic: { ...EPIC, project: PERSONAL }, get_project: PERSONAL };
 
     it("uses the person's token for their personal project, and signs as the agent", async () => {
-      const { run, writes } = setup(personal, direct, settings);
+      const { run, writes } = setup(personal, direct);
       await run({ action: "update_epic", epicId: "e1", text: "x" });
       await run({ action: "comment", epicId: "e1", text: "Hi" });
       expect(writes()).toEqual([
@@ -162,10 +160,11 @@ describe("shohin_planning", () => {
     });
 
     it("lists their personal projects, and stays itself in work projects", async () => {
-      const { run, calls, writes } = setup({ list_projects: [WORK] }, direct, settings);
+      const { run, calls, writes } = setup({ ...letIn, list_projects: [WORK] }, direct);
       await run({ action: "projects" });
       expect(calls).toEqual([
         ["shn_main", "list_projects", { scope: "organization" }],
+        ["shn_alice", "list_my_agents", {}],
         ["shn_alice", "list_projects", { scope: "personal" }],
       ]);
       await run({ action: "comment", epicId: "e1", text: "Hi" });
@@ -173,17 +172,34 @@ describe("shohin_planning", () => {
     });
 
     it("never uses the person's token in a work project the agent can't open", async () => {
-      const { run, writes } = setup({ get_epic: { code: "NOT_FOUND" } }, direct, settings);
+      const { run, writes } = setup({ ...letIn, get_epic: { code: "NOT_FOUND" } }, direct);
       expect(await run({ action: "update_epic", epicId: "e1", text: "x" })).toMatchObject({
         ok: false,
       });
       expect(writes()).toEqual([]);
     });
 
+    it.each([agents(false), { code: "ERROR" }, new Error("boom")])(
+      "stays out unless they switched the agent on: %j",
+      async (list_my_agents) => {
+        const { run, calls } = setup(
+          { ...personal, list_my_agents, list_projects: [WORK] },
+          direct,
+        );
+        expect(await run({ action: "epic", epicId: "e1" })).toEqual({
+          ok: false,
+          detail: expect.stringContaining("personal"),
+        });
+        expect(await run({ action: "projects" })).toMatchObject({ projects: [{ id: "p1" }] });
+        const asAlice = calls.filter(([token]) => token === "shn_alice").map(([, name]) => name);
+        expect(new Set(asAlice)).toEqual(new Set(["list_my_agents"]));
+      },
+    );
+
     it.each([{ canonicalIdentity: undefined }, { runtimeIdentity: { agentId: "main" } }])(
       "stays out in a scheduled run or an unknown kind of chat: %j",
       async (ctx) => {
-        const { run, calls } = setup(personal, ctx, settings);
+        const { run, calls } = setup(personal, ctx);
         expect(await run({ action: "epic", epicId: "e1" })).toMatchObject({ ok: false });
         expect(calls.map(([token]) => token)).toEqual(["shn_main"]);
       },

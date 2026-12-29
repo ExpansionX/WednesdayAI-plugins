@@ -30,7 +30,7 @@ const ADD_AI_MEMBERS = `
 import { PrismaClient } from "@prisma/client";
 import { createAiMember } from "./lib/ai-members";
 import { newMcpTokenSecret } from "./lib/mcp/token-secret";
-const [organizationId, ...names] = process.argv.slice(-3);
+const [organizationId, ownerId, ...names] = process.argv.slice(-4);
 (async () => {
   const db = new PrismaClient();
   const members = [];
@@ -42,6 +42,8 @@ const [organizationId, ...names] = process.argv.slice(-3);
     });
     members.push({ id, email, token });
   }
+  // What a person's switch under "My agents" saves: alice lets the last one, ops, in.
+  await db.personalAgent.create({ data: { ownerId, agentId: members.at(-1).id } });
   await db.$disconnect();
   console.log(JSON.stringify(members));
 })();
@@ -76,26 +78,33 @@ function provision(): { env: NodeJS.ProcessEnv; emails: Record<string, string> }
       bob,
     ]),
   ) as Provisioned & { organization: { id: string } };
-  const [service, ops] = JSON.parse(
-    shohinScript(["-e", ADD_AI_MEMBERS, seeded.organization.id, `Service ${run}`, `Ops ${run}`]),
-  ) as Provisioned["members"];
-  if (!service || !ops) {
-    throw new Error("Shohin did not create the AI members");
-  }
-  const tokenOf = (email: string) => {
+  const memberOf = (email: string) => {
     const member = seeded.members.find((entry) => entry.email === email);
     if (!member) {
       throw new Error(`seed-ci did not return ${email}`);
     }
-    return member.token;
+    return member;
   };
+  const [service, ops] = JSON.parse(
+    shohinScript([
+      "-e",
+      ADD_AI_MEMBERS,
+      seeded.organization.id,
+      memberOf(alice).id,
+      `Service ${run}`,
+      `Ops ${run}`,
+    ]),
+  ) as Provisioned["members"];
+  if (!service || !ops) {
+    throw new Error("Shohin did not create the AI members");
+  }
   return {
     emails: { service: service.email, ops: ops.email, alice, bob },
     env: {
       SHOHIN_SVC: service.token,
       SHOHIN_OPS: ops.token,
-      SHOHIN_ALICE: tokenOf(alice),
-      SHOHIN_BOB: tokenOf(bob),
+      SHOHIN_ALICE: memberOf(alice).token,
+      SHOHIN_BOB: memberOf(bob).token,
     },
   };
 }
@@ -110,7 +119,7 @@ if (baseUrl && shohinDir && databaseUrl) {
       baseUrl,
       service: { email: emails.service, tokenEnv: "SHOHIN_SVC" },
       people: {
-        alice: { email: emails.alice, tokenEnv: "SHOHIN_ALICE", personalAgents: ["ops"] },
+        alice: { email: emails.alice, tokenEnv: "SHOHIN_ALICE" },
         bob: { email: emails.bob, tokenEnv: "SHOHIN_BOB" },
       },
       agents: { ops: { email: emails.ops, tokenEnv: "SHOHIN_OPS" } },
@@ -223,7 +232,7 @@ if (baseUrl && shohinDir && databaseUrl) {
       const ops = { kind: "agent" as const, id: "ops" };
       const view = provider.forPersonal({ person: "alice", agentId: "ops" });
       if (!view) {
-        throw new Error("ops is in alice's personalAgents");
+        throw new Error("alice has a personal view");
       }
       expect(await view.getProject(home)).toMatchObject({ name: "Home", personal: true });
       const base = { status: "todo", priority: "medium", ownerPerson: "alice" } as const;
@@ -273,6 +282,19 @@ if (baseUrl && shohinDir && databaseUrl) {
         expect(await other.get(todo.id)).toBeNull();
         expect(await other.getProject(home)).toBeNull();
       }
+
+      // Bob never switched ops on, so ops stays out of his.
+      const his = await call(env.SHOHIN_BOB ?? "", "create_project", {
+        name: "Shed",
+        kind: "personal",
+      });
+      if (!his.ok) {
+        throw new Error(his.error);
+      }
+      const shed = (his.data as { id: string }).id;
+      expect(await bob!.getProject(shed)).toMatchObject({ personal: true });
+      const opsForBob = provider.forPersonal({ person: "bob", agentId: "ops" });
+      expect(await opsForBob!.getProject(shed)).toBeNull();
     });
 
     it("lets the person move a task to work and back, never their agent", async () => {
@@ -285,7 +307,7 @@ if (baseUrl && shohinDir && databaseUrl) {
       const view = provider.forPersonal({ person: "alice" });
       const opsView = provider.forPersonal({ person: "alice", agentId: "ops" });
       if (!view || !opsView) {
-        throw new Error("alice has a personal view, and ops is in her personalAgents");
+        throw new Error("alice has a personal view, and she let ops in");
       }
       const projects = await view.listProjects({ ownerPerson: "alice" });
       expect(projects.find((project) => project.id === site.id)).toMatchObject({
@@ -331,7 +353,7 @@ if (baseUrl && shohinDir && databaseUrl) {
       const view = provider.forPersonal({ person: "alice" });
       const opsView = provider.forPersonal({ person: "alice", agentId: "ops" });
       if (!view || !opsView) {
-        throw new Error("alice has a personal view, and ops is in her personalAgents");
+        throw new Error("alice has a personal view, and she let ops in");
       }
       const site = await provider
         .forAuthor(alice)
