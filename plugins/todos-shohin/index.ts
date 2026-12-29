@@ -1,6 +1,7 @@
 import type { OpenClawPluginApi } from "wednesdayai/plugin-sdk";
 import { registerShohinCli } from "./src/cli.ts";
 import { parseTodosShohinConfig } from "./src/config.ts";
+import { createPlanningTool, PLANNING_TOOL_NAME } from "./src/planning.ts";
 import { createShohinTodoProvider } from "./src/provider.ts";
 import { createShohinCall } from "./src/shohin-client.ts";
 import { createShowWorkTool, SHOW_WORK_TOOL_NAME } from "./src/show-work.ts";
@@ -22,6 +23,14 @@ const plugin = {
     registerTaskRuns(api, config, call);
     api.registerTool((ctx) => createShowWorkTool({ api, config, call, ctx }), {
       name: SHOW_WORK_TOOL_NAME,
+    });
+    for (const id of config.planningAgents ?? []) {
+      if (!config.agents[id]) {
+        api.logger.warn(`todos-shohin: planningAgents names "${id}", which has no entry in agents`);
+      }
+    }
+    api.registerTool((ctx) => createPlanningTool({ api, config, call, ctx }), {
+      name: PLANNING_TOOL_NAME,
     });
   },
 };

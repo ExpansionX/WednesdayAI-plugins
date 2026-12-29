@@ -13,6 +13,8 @@ export type TodosShohinConfig = {
   people: Record<string, ShohinPersonConfig>;
   /** Agent ids with their own Shohin AI member. An agent not listed acts as the service member. */
   agents: Record<string, ShohinPrincipalConfig>;
+  /** Agents that may keep epics and decisions, always as their own member. Unset: none. */
+  planningAgents?: string[];
   defaultProjectId?: string;
   timeoutMs?: number;
 };
@@ -124,6 +126,13 @@ export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
     service,
     people,
     agents,
+    ...(Array.isArray(raw.planningAgents)
+      ? {
+          planningAgents: raw.planningAgents
+            .filter((id): id is string => typeof id === "string")
+            .map((id) => id.trim()),
+        }
+      : {}),
     ...(typeof raw.defaultProjectId === "string" && raw.defaultProjectId.trim()
       ? { defaultProjectId: raw.defaultProjectId.trim() }
       : {}),

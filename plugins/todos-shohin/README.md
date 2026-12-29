@@ -54,6 +54,7 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 | `people.<person>.personalAgents` | Optional. Agent ids that may see and change this person's Shohin personal projects while helping them. Unset: only the person sees them, in the Tasks panel. Needs SDK contract 2.93.                       |
 | `agents.<agentId>`               | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                           |
 | `taskRuns`                       | Optional. Lets an agent work on a personal task its owner started; see below.                                                                                                                               |
+| `planningAgents`                 | Optional. Agent ids that may keep epics and decisions; see below. Unset: none.                                                                                                                              |
 | `defaultProjectId`               | Optional. The Shohin project for tasks created without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member.                                                          |
 | `timeoutMs`                      | Optional. Per request, default 15000.                                                                                                                                                                       |
 
@@ -106,6 +107,31 @@ the name in that list.
   when it matches the agent's own last one and the work hasn't been sent back since.
 - **The upload key.** Shohin answers a key that works for 15 minutes. The plugin uses it itself: it is
   never shown to the agent or written to the log.
+
+## Let agents keep epics and decisions
+
+An agent named in `planningAgents` gets a tool, `shohin_planning`, for a running record such as a
+weekly meeting: an epic holds the summary, its decisions hold the questions for people, and its tasks
+are the action items.
+
+```json
+"planningAgents": ["main"]
+```
+
+- **What it can do.** Find work projects, read and write epics, ask a question with options, an owner
+  and a due date, read the answers and comments, add an action item to an epic, and comment.
+- **What it can't do.** Answer or close a decision, change one that was answered, or move or delete
+  anything. People answer in Shohin.
+- **Which projects.** Work projects only. It refuses personal ones, and decisions on a personal task
+  that was handed to the agent.
+- **In which chats.** A direct chat with someone in `people`, and runs that nobody sent, such as a
+  scheduled meeting. Never in a group chat.
+- **Whose name.** The agent's own member, never the service member. An agent without an entry in
+  `agents` doesn't get the tool, and the gateway log says so.
+- **Repeats.** An epic, question or action item with the same title in the same place isn't made
+  twice.
+- **Going back.** Remove `planningAgents` before you install a version older than this setting,
+  because older versions refuse a setting they don't know.
 
 ## Let an agent work on a task its owner started
 
@@ -190,7 +216,8 @@ Shohin with started tasks. It is off until you add both parts below:
   lists, with one warning in the gateway log. Opening or changing it fails and names the status.
 - **Links and status together.** Links are saved before the task moves, so they stay when Shohin
   refuses the move. Other fields are saved after it.
-- **Epics, subtasks and time** stay Shohin features.
+- **Epics, subtasks and time** stay Shohin features. The `todos` tool and the Tasks panel don't show
+  them; `shohin_planning` covers epics.
 
 ## Tests
 
