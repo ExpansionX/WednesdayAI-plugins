@@ -91,7 +91,7 @@
     },
     "defaultProjectId": {
       "label": "Default project",
-      "help": "Shohin project for tasks created without a project. When unset, the provider uses (or creates) the service member's \"WednesdayAI tasks\" project."
+      "help": "Shohin project for tasks a person or the gateway creates without a project (an agent's go to the person's own Shohin Inbox). When unset, the provider uses (or creates) the service member's \"WednesdayAI tasks\" project."
     },
     "timeoutMs": { "label": "Request timeout (ms)", "help": "Per Shohin request; default 15000." }
   }

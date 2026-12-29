@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import plugin from "../index.ts";
 import { parseTodosShohinConfig, readToken } from "./config.ts";
 import { createShohinTodoProvider } from "./provider.ts";
-import { createShohinCall, ShohinTransportError, toShohinResult } from "./shohin-client.ts";
+import {
+  createShohinCall,
+  ShohinTransportError,
+  toShohinResult,
+  type ShohinCall,
+} from "./shohin-client.ts";
 import { fromShohinStatus, transitionPath } from "./status.ts";
 
 const config = parseTodosShohinConfig({
@@ -324,6 +329,7 @@ describe("todos-shohin provider", () => {
     const { todo, created } = await provider.create({
       ...record,
       ownerPerson: "alice",
+      projectId: "p1",
       createdBy: { kind: "agent", id: "main" },
     });
     expect(created).toBe(true);
@@ -334,8 +340,6 @@ describe("todos-shohin provider", () => {
       createdBy: { kind: "agent", id: "main" },
       status: "todo",
     });
-    // The default project is the "no project" bucket.
-    expect(todo.projectId).toBeUndefined();
     expect(todo.providerUrl).toBe("https://shohin.test/dashboard/tasks/t1");
   });
 
@@ -357,7 +361,12 @@ describe("todos-shohin provider", () => {
       { kind: "operator" as const },
     ]) {
       const { provider, writes, tools } = fakeShohin({});
-      const { todo } = await provider.create({ ...record, ownerPerson: "alice", createdBy });
+      const { todo } = await provider.create({
+        ...record,
+        ownerPerson: "alice",
+        projectId: "p1",
+        createdBy,
+      });
       expect(writes).toEqual(["create_task:shn_s"]);
       expect(tools.find(([tool]) => tool === "create_task")?.[1].requestedById).toBe("m-alice");
       expect(todo.ownerPerson).toBe("alice");
@@ -720,6 +729,7 @@ describe("personal projects", () => {
     options: {
       move?: { code: string; error: string };
       projects?: Array<Record<string, unknown> & { kind: string }>;
+      inbox?: Awaited<ReturnType<ShohinCall>>;
     } = {},
   ) {
     const calls: Array<{ token: string; tool: string; args: Record<string, unknown> }> = [];
@@ -766,6 +776,8 @@ describe("personal projects", () => {
             : args.taskId === "private" && mine
               ? ok(task("private", "home"))
               : missing;
+        case "add_to_inbox":
+          return options.inbox ?? ok({ id: "i1" });
         case "create_task":
           return ok(task("new", String(args.projectId)));
         case "add_task_note":
@@ -859,6 +871,92 @@ describe("personal projects", () => {
       token: "main",
       args: { requestedById: "u-alice" },
     });
+  });
+
+  const suggestion = {
+    title: "Book the dentist",
+    description: "Before school starts",
+    status: "backlog",
+    priority: "medium",
+    ownerPerson: "alice",
+    assigneeAgent: "legal",
+    tags: ["suggested"],
+    links: [],
+    createdBy: { kind: "agent", id: "legal" },
+    idempotencyKey: "k1",
+  } as const;
+  const sent = () => ({ ...suggestion, tags: ["suggested"], links: [] });
+
+  it("saves an agent's task without a project in the person's own Inbox, with their token", async () => {
+    const { calls, provider } = fakeShohin();
+    const { todo, created } = await provider.create(sent());
+    expect(created).toBe(true);
+    const writes = calls.filter((entry) => /^(create|add|update)_/.test(entry.tool));
+    expect(writes).toEqual([
+      {
+        token: "alice",
+        tool: "add_to_inbox",
+        args: {
+          title: "Book the dentist",
+          description: "Before school starts\n\nSaved by legal. To be done by legal.",
+          personal: true,
+          idempotencyKey: "k1",
+        },
+      },
+      {
+        token: "alice",
+        tool: "update_task",
+        args: { taskId: "i1", tags: ["suggested"], links: [], priority: "medium" },
+      },
+    ]);
+    expect(todo).toMatchObject({ id: "i1", ownerPerson: "alice", personal: true });
+    expect(todo).toHaveProperty("reminder", expect.stringContaining("own Inbox"));
+  });
+
+  it("answers a repeat with what the agent sent, not what the person made of it", async () => {
+    for (const inbox of [
+      { ok: true as const, data: { id: "i1", title: "Her secret edit" }, replayed: true },
+      {
+        ok: false as const,
+        code: "IDEMPOTENCY_CONFLICT",
+        error: "used",
+        details: { resourceId: "i1" },
+      },
+    ]) {
+      const { calls, provider } = fakeShohin({ inbox });
+      const { todo, created } = await provider.create(sent());
+      expect(created).toBe(false);
+      expect(todo).toMatchObject({ id: "i1", title: "Book the dentist" });
+      expect(calls.some((entry) => entry.tool === "update_task")).toBe(false);
+    }
+  });
+
+  it("shows suggestions waiting in the Inbox to the person alone", async () => {
+    const asked = async (agentId?: string) => {
+      const { calls, provider } = fakeShohin();
+      const view = provider.forPersonal({ person: "alice", ...(agentId ? { agentId } : {}) });
+      await view?.list({ visibility, statuses: ["backlog", "todo"], tag: "suggested" });
+      return calls.find((entry) => entry.tool === "list_tasks")?.args.status;
+    };
+    expect(await asked()).toEqual(["backlog", "todo", "inbox"]);
+    expect(await asked("main")).toEqual(["backlog", "todo"]);
+  });
+
+  it("files a kept suggestion in the person's default personal project", async () => {
+    const { calls, provider } = fakeShohin({
+      projects: [{ id: "home", name: "Home", kind: "personal", isDefaultPersonal: true }],
+    });
+    const writer = provider
+      .forPersonal({ person: "alice" })!
+      .forAuthor({ kind: "person", id: "alice" });
+    await writer.update("note", { status: "todo", tags: [] });
+    expect(calls.find((entry) => entry.tool === "move_task")).toMatchObject({
+      token: "alice",
+      args: { taskId: "note", projectId: "home", status: "todo" },
+    });
+    calls.length = 0;
+    await writer.update("note", { status: "cancelled" });
+    expect(calls.some((entry) => entry.tool === "move_task")).toBe(false);
   });
 
   it("opens a note in the person's own Inbox to them alone, as personal", async () => {

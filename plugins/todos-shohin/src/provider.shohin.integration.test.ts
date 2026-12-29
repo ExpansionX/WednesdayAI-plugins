@@ -170,6 +170,46 @@ if (baseUrl && shohinDir && databaseUrl) {
       expect(done?.status).toBe("done");
     });
 
+    it("puts an agent's task without a project in the person's Inbox, to keep or dismiss", async () => {
+      const { provider } = await makeOrg();
+      const suggest = (title: string) =>
+        provider.create({
+          title,
+          status: "backlog",
+          priority: "medium",
+          ownerPerson: "alice",
+          assigneeAgent: "ops",
+          tags: ["suggested"],
+          links: [{ kind: "session", ref: "s1" }],
+          createdBy: { kind: "agent", id: "ops" },
+          idempotencyKey: title,
+        });
+      const first = await suggest("Keep me");
+      expect(first.created).toBe(true);
+      expect(await suggest("Keep me")).toMatchObject({
+        created: false,
+        todo: { id: first.todo.id },
+      });
+      const second = await suggest("Dismiss me");
+
+      const visibility = { ownerPerson: "alice", assigneePerson: "alice" };
+      const query = { visibility, statuses: ["backlog" as const], tag: "suggested" };
+      expect((await provider.list({ visibility: { all: true } })).items).toEqual([]);
+      const helper = provider.forPersonal({ person: "alice", agentId: "ops" })!;
+      expect((await helper.list(query)).items).toEqual([]);
+      const hers = provider.forPersonal({ person: "alice" })!;
+      const listed = (await hers.list(query)).items;
+      expect(listed.map((item) => item.title).toSorted()).toEqual(["Dismiss me", "Keep me"]);
+      expect(listed[0]).toMatchObject({ personal: true, tags: ["suggested"], status: "backlog" });
+
+      const alice = hers.forAuthor({ kind: "person", id: "alice" });
+      const kept = await alice.update(first.todo.id, { status: "todo", tags: [] });
+      const home = (await hers.listProjects(visibility)).find((project) => "personal" in project);
+      expect(kept).toMatchObject({ status: "todo", tags: [], personal: true, projectId: home?.id });
+      const gone = await alice.update(second.todo.id, { status: "cancelled" });
+      expect(gone?.status).toBe("cancelled");
+    });
+
     it("shows a person's personal project to them and the agent they let in, and nobody else", async () => {
       const { env, call, provider } = await makeOrg();
       const made = await call(env.SHOHIN_ALICE ?? "", "create_project", {
@@ -196,9 +236,11 @@ if (baseUrl && shohinDir && databaseUrl) {
         createdBy: ops,
       });
       expect(todo).toMatchObject({ personal: true, ownerPerson: "alice", projectId: home });
+      const site = await view.forAuthor(ops).createProject({ name: "Site", ownerPerson: "alice" });
       const { todo: shared } = await view.create({
         ...base,
         title: "Ship it",
+        projectId: site.id,
         tags: [],
         links: [],
         createdBy: ops,
@@ -382,10 +424,14 @@ if (baseUrl && shohinDir && databaseUrl) {
         ctx: { agentId: "ops", workspaceDir: workspace } as never,
         env,
       });
+      const site = await provider
+        .forAuthor(ops)
+        .createProject({ name: "Site", ownerPerson: "alice" });
       const make = async () =>
         (
           await provider.create({
             title: "Build the home page",
+            projectId: site.id,
             status: "in_progress",
             priority: "medium",
             ownerPerson: "alice",
