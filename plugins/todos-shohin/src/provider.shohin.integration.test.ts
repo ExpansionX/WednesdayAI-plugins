@@ -219,6 +219,51 @@ if (baseUrl && shohinDir && databaseUrl) {
       expect(gone?.status).toBe("cancelled");
     });
 
+    it("lists and saves on after someone deletes the default project in Shohin", async () => {
+      const { env, config, call, provider } = await makeOrg();
+      const everything = { visibility: { all: true as const } };
+      expect((await provider.list(everything)).items).toEqual([]);
+      const site = await provider.createProject({ name: "Site", ownerPerson: "alice" });
+      const projects = await call(env.SHOHIN_ALICE ?? "", "list_projects", {});
+      const old = projects.ok
+        ? (projects.data as Array<{ id: string; name: string }>).find(
+            (project) => project.name === "WednesdayAI tasks",
+          )
+        : undefined;
+      expect(old).toBeDefined();
+      expect(
+        await call(env.SHOHIN_ALICE ?? "", "delete_project", { projectId: old!.id }),
+      ).toMatchObject({ ok: true });
+
+      // The id is kept for the life of the gateway, so this is the one after a restart.
+      const restarted = createShohinTodoProvider({ config, call, env });
+      const base = {
+        status: "todo" as const,
+        priority: "medium" as const,
+        ownerPerson: "alice",
+        tags: [],
+        links: [],
+        createdBy: { kind: "person" as const, id: "alice" },
+      };
+      const { todo } = await restarted.create({ ...base, title: "Ship it", projectId: site.id });
+      const { todo: own } = await restarted.create({ ...base, title: "Ring the bank" });
+      const { todo: result } = await restarted.create({
+        ...base,
+        title: "Morning report",
+        status: "in_review",
+        assigneePerson: "alice",
+        tags: ["automation"],
+        createdBy: { kind: "operator" },
+      });
+      expect(result).toMatchObject({ status: "in_review", personal: true, ownerPerson: "alice" });
+      const shared = (await restarted.list(everything)).items;
+      expect(shared).toMatchObject([{ id: todo.id, projectId: site.id }]);
+      const hers = await restarted.forPersonal({ person: "alice" })!.list(everything);
+      expect(hers.items.map((item) => item.id).toSorted()).toEqual(
+        [todo.id, own.id, result.id].toSorted(),
+      );
+    });
+
     it("shows a person's personal project to them and the agent they let in, and nobody else", async () => {
       const { env, call, provider } = await makeOrg();
       const made = await call(env.SHOHIN_ALICE ?? "", "create_project", {

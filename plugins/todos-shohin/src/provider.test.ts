@@ -314,7 +314,7 @@ describe("todos-shohin provider", () => {
     const warn = vi.fn();
     const provider = createShohinTodoProvider({ config: withAgent, call, env: TOKENS, warn });
     const changes = () => tools.filter(([tool]) => !/^(get_|list_|create_project)/.test(tool));
-    return { provider, tools, writes, task, warn, changes };
+    return { call, provider, tools, writes, task, warn, changes };
   }
   const record = {
     title: "Call the plumber",
@@ -371,6 +371,36 @@ describe("todos-shohin provider", () => {
       expect(tools.find(([tool]) => tool === "create_task")?.[1].requestedById).toBe("m-alice");
       expect(todo.ownerPerson).toBe("alice");
     }
+  });
+
+  it("works on without the default project once someone deleted it in Shohin", async () => {
+    const shohin = fakeShohin({ projectId: "p2", requestedBy: who("m-alice") });
+    const provider = createShohinTodoProvider({
+      config: withAgent,
+      env: TOKENS,
+      call: async (token, tool, args) =>
+        tool === "create_project"
+          ? { ok: false, code: "NOT_FOUND", error: "Project not found" }
+          : shohin.call(token, tool, args),
+    });
+    const listed = await provider.list({ visibility: { ownerPerson: "alice" } });
+    expect(listed.items).toMatchObject([{ id: "t1", projectId: "p2" }]);
+
+    const record = {
+      title: "Ring the bank",
+      status: "todo" as const,
+      priority: "medium" as const,
+      ownerPerson: "alice",
+      tags: [],
+      links: [],
+    };
+    await expect(
+      provider.create({ ...record, ownerPerson: null, createdBy: { kind: "operator" } }),
+    ).rejects.toMatchObject({ code: "invalid-input" });
+    await expect(provider.update("t1", { projectId: "" })).rejects.toMatchObject({
+      code: "invalid-input",
+    });
+    expect(shohin.writes).toEqual([]);
   });
 
   it("makes every edit with the author's token", async () => {

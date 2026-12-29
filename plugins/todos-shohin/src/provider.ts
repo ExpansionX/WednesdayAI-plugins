@@ -193,7 +193,7 @@ export function createShohinTodoProvider(params: {
   );
   const reportedStatuses = new Set<string>();
   let memberIdByEmail: Map<string, string> | undefined;
-  let defaultProjectId: Promise<string> | undefined;
+  let defaultProjectId: Promise<string | undefined> | undefined;
 
   const serviceToken = () => readToken(config.service, env);
   const principalOf = (person: string): ShohinPrincipalConfig => {
@@ -224,8 +224,9 @@ export function createShohinTodoProvider(params: {
     run(serviceToken(), tool, args);
 
   // The default project is created idempotently by the service member, so every gateway (and
-  // every restart) lands on the same one without a lookup by name.
-  function defaultProject(): Promise<string> {
+  // every restart) lands on the same one without a lookup by name. Once someone deletes it in
+  // Shohin the key answers "not found" for good, which means this organization has none.
+  function defaultProject(): Promise<string | undefined> {
     if (config.defaultProjectId) {
       return Promise.resolve(config.defaultProjectId);
     }
@@ -236,10 +237,24 @@ export function createShohinTodoProvider(params: {
     })
       .then((result) => (result.data as ShohinProject).id)
       .catch((error: unknown) => {
+        if (isNotFound(error)) {
+          return undefined;
+        }
         defaultProjectId = undefined;
         throw error;
       });
     return defaultProjectId;
+  }
+
+  async function requireDefaultProject(): Promise<string> {
+    const id = await defaultProject();
+    if (!id) {
+      throw new TodoError(
+        "invalid-input",
+        "todos-shohin: Shohin has no default project any more, so choose a project",
+      );
+    }
+    return id;
   }
 
   async function membersByEmail(refresh = false): Promise<Map<string, string>> {
@@ -732,7 +747,7 @@ export function createShohinTodoProvider(params: {
           await run(token, "update_task", { taskId: id, ...details });
         }
         if (patch.projectId !== undefined && !task.inbox) {
-          const projectId = patch.projectId || (await defaultProject());
+          const projectId = patch.projectId || (await requireDefaultProject());
           if (projectId !== task.projectId) {
             await run(token, "move_task", { taskId: id, projectId });
           }
@@ -817,11 +832,20 @@ export function createShohinTodoProvider(params: {
         if (input.createdBy.kind === "agent" && input.ownerPerson && !input.projectId) {
           return createInInbox(input, input.ownerPerson);
         }
+        if (!input.projectId && input.ownerPerson && !(await defaultProject())) {
+          // With no shared default, it goes where the owner's private tasks go.
+          const token = readToken(principalOf(input.ownerPerson), env);
+          const { data } = await run(token, "list_projects", { scope: "personal" });
+          const home = (data as ShohinProject[]).find((project) => project.isDefaultPersonal);
+          if (home) {
+            return view(input.ownerPerson).create({ ...input, projectId: home.id });
+          }
+        }
         const personal = await personalIds();
         const inPersonal = input.projectId !== undefined && personal.has(input.projectId);
         const token = inPersonal ? personToken() : tokenOf(input.createdBy);
         const args: Record<string, unknown> = {
-          projectId: input.projectId ?? (await defaultProject()),
+          projectId: input.projectId ?? (await requireDefaultProject()),
           title: input.title,
           ...(input.description ? { description: input.description } : {}),
           status: target === "backlog" ? "backlog" : "todo",
