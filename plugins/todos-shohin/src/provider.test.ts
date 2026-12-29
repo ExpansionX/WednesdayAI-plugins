@@ -1178,6 +1178,69 @@ describe("personal projects", () => {
     expect(await helped.addNote("theirs", { author: monday, text: "x" })).toBeNull();
   });
 
+  describe("task text", () => {
+    const setup = (stored: Record<string, unknown>, refuse?: string) => {
+      const writes: { token: string; tool: string; args: Record<string, unknown> }[] = [];
+      const call: ShohinCall = async (token, tool, args) => {
+        if (tool === "tick_task_item" || tool === "update_task") {
+          writes.push({ token, tool, args });
+          if (refuse) {
+            return { ok: false, code: "CONFLICT", error: refuse };
+          }
+        }
+        const data =
+          tool === "get_task"
+            ? { ...task("theirs", "secret"), ...stored }
+            : tool === "list_projects"
+              ? []
+              : [who];
+        return { ok: true, data, replayed: false };
+      };
+      const view = createShohinTodoProvider({ config: personalConfig, call, env }).forPersonal({
+        person: "alice",
+      })!;
+      return { writes, author: view.forAuthor({ kind: "person", id: "alice" }) };
+    };
+    const tick = {
+      description: "- [x] a",
+      previousDescription: "- [ ] a",
+      tickItem: { number: 1, text: "a", done: true },
+    };
+
+    it("ticks one box, also on a personal task handed to the person, and sends no text", async () => {
+      const { writes, author } = setup({ description: "- [ ] a", delegated: true });
+      await author.update("theirs", tick);
+      expect(writes).toEqual([
+        {
+          token: env.SHOHIN_ALICE,
+          tool: "tick_task_item",
+          args: { taskId: "theirs", number: 1, text: "a", done: true },
+        },
+      ]);
+    });
+
+    it("sends the text it was edited from, null when there was none", async () => {
+      for (const [stored, previousDescription] of [
+        ["old", "old"],
+        [null, ""],
+      ] as const) {
+        const { writes, author } = setup({ description: stored });
+        await author.update("theirs", { description: "new", previousDescription } as never);
+        expect(writes.map((write) => write.args)).toEqual([
+          { taskId: "theirs", description: "new", previousDescription: stored },
+        ]);
+      }
+    });
+
+    it("passes on why Shohin kept the text as it was", async () => {
+      const { author } = setup({ description: "- [ ] a" }, "This item changed.");
+      await expect(author.update("theirs", tick)).rejects.toMatchObject({
+        code: "invalid-input",
+        message: "This item changed.",
+      });
+    });
+  });
+
   it("still loads a config with the old personalAgents, and ignores it", () => {
     const config = parseTodosShohinConfig({
       baseUrl: "https://shohin.test",

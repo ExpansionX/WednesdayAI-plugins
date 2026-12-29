@@ -55,6 +55,11 @@ type LabelledProject = PersonalProject & {
 };
 // Core's todos tool answers the todo it gets, so an agent reads this without a change to the contract.
 type RemindedTodo = Todo & { reminder?: string };
+// Since SDK contract 2.124: the text an edit was made on, and the one tick box it changes.
+type TextPatch = TodoPatch & {
+  previousDescription?: string;
+  tickItem?: { number: number; text: string; done: boolean };
+};
 type PersonalQuery = TodoListQuery & { personal?: boolean };
 
 type ShohinPerson = { id: string; email: string } | null;
@@ -146,6 +151,10 @@ function failure(tool: string, result: ShohinFail): Error {
     return new TodoError("not-found", `${tool}: ${result.error}`);
   }
   if (tool === "move_task" && MOVE_REFUSED_CODES.has(result.code)) {
+    return new TodoError("invalid-input", result.error);
+  }
+  // Someone changed the text since it was read. Shohin's reason is for the person, so it passes as is.
+  if ((tool === "tick_task_item" || tool === "update_task") && result.code === "CONFLICT") {
     return new TodoError("invalid-input", result.error);
   }
   if (result.code === "ASSIGNEE_NOT_ALLOWED") {
@@ -619,11 +628,15 @@ export function createShohinTodoProvider(params: {
     }
 
     const forAuthor = (author: TodoAuthor): Pick<TodoProvider, "update" | "createProject"> => ({
-      async update(id, patch: TodoPatch) {
+      async update(id, sent: TextPatch) {
         const task = await getTask(id);
         if (!task) {
           return null;
         }
+        // A tick saves its own box, so it never replaces the text; the rest of the patch follows.
+        const { previousDescription, tickItem, description, ...others } = sent;
+        const patch: TodoPatch =
+          tickItem || description === undefined ? others : { ...others, description };
         const own = await personalProjects();
         const personal: ReadonlySet<string> = new Set(own.map((project) => project.id));
         // Only its owner can write a personal task, so an agent let in writes with their token.
@@ -672,6 +685,16 @@ export function createShohinTodoProvider(params: {
             "invalid-input",
             "only its owner can edit this task; you can change its status or add a note",
           );
+        }
+        if (tickItem) {
+          await run(token, "tick_task_item", { taskId: id, ...tickItem });
+        }
+        if (details.description !== undefined && previousDescription !== undefined) {
+          // Shohin compares with what it stores, where no text is null.
+          details.previousDescription =
+            previousDescription === (task.description ?? "")
+              ? task.description
+              : previousDescription;
         }
         // Links go before any move Shohin can refuse: they are the work to look at, and Shohin
         // checks for them when the task goes into review.
