@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.11.1 (2026-12-29)
+
+## What's Changed
+* fix(todos-shohin): keep working when the default project was deleted in Shohin by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/67
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.11.0...todos-shohin-v1.11.1
+
 ## 1.11.0 (2026-12-29)
 
 ## What's Changed
