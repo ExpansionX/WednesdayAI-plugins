@@ -6,11 +6,12 @@ import {
   type OpenClawPluginToolContext,
 } from "wednesdayai/plugin-sdk";
 import { readToken, type ShohinPrincipalConfig, type TodosShohinConfig } from "./config.ts";
+import { mayActFor } from "./my-agents.ts";
 import type { ShohinCall } from "./shohin-client.ts";
 
 // Epics and decisions, for agents named in `planningAgents`. An agent acts as its own member in
-// work projects. In a direct chat with someone whose `personalAgents` names it, it also reaches
-// that person's personal projects, with their token. Every id is traced to its project first:
+// work projects. In a direct chat with someone who switched it on under "My agents" in Shohin,
+// it also reaches that person's personal projects, with their token. Every id is traced to its project first:
 // Shohin lets an agent read decisions on a personal task that was handed to it, and those must not
 // reach a shared record.
 // Shohin lets any AI member record an answer and type who decided, so there is no way to answer,
@@ -191,8 +192,9 @@ export function createPlanningTool(params: {
   if ((peerKind && peerKind !== "direct") || (!helped && (person || ctx.requesterSenderId))) {
     return null;
   }
-  const own = helped ? config.people[helped] : undefined;
-  const owner = peerKind === "direct" && own?.personalAgents?.includes(agentId) ? own : undefined;
+  const chattingWith = peerKind === "direct" && helped ? config.people[helped] : undefined;
+  // Set once this call needs their personal projects and they let the agent in.
+  let owner: ShohinPrincipalConfig | undefined;
   // Whose token is in use: the agent's, or the owner's for their personal projects.
   let acting: ShohinPrincipalConfig = self;
 
@@ -208,6 +210,20 @@ export function createPlanningTool(params: {
       throw new Failure(result.error.slice(0, 500));
     }
     return result.data as T;
+  }
+  async function enterPersonal(): Promise<boolean> {
+    const allowed =
+      chattingWith &&
+      (await mayActFor({
+        ...params,
+        owner: chattingWith,
+        agentId: agentId!,
+        warn: (message) => api.logger.warn(message),
+      }));
+    if (allowed) {
+      owner = acting = chattingWith;
+    }
+    return owner !== undefined;
   }
   function checkKind(kind: string) {
     if ((kind === "personal") !== (acting === owner)) {
@@ -278,8 +294,7 @@ export function createPlanningTool(params: {
     switch (said("action") as Action) {
       case "projects": {
         const projects = await run<Project[]>("list_projects", { scope: "organization" });
-        if (owner) {
-          acting = owner;
+        if (await enterPersonal()) {
           projects.push(...(await run<Project[]>("list_projects", { scope: "personal" })));
         }
         return {
@@ -497,13 +512,13 @@ export function createPlanningTool(params: {
   /** As the agent; when the place isn't in a work project it sees, in the owner's personal ones. */
   async function performAnywhere(input: Record<string, unknown>): Promise<object> {
     acting = self!;
+    owner = undefined;
     try {
       return await perform(input);
     } catch (error) {
-      if (!owner || !(error instanceof NotHere)) {
+      if (!(error instanceof NotHere) || !(await enterPersonal())) {
         throw error;
       }
-      acting = owner;
       return perform(input);
     }
   }

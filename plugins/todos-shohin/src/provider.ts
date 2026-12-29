@@ -14,6 +14,7 @@ import {
   type TodoStatus,
 } from "wednesdayai/plugin-sdk";
 import { readToken, type ShohinPrincipalConfig, type TodosShohinConfig } from "./config.ts";
+import { mayActFor } from "./my-agents.ts";
 import type { ShohinCall, ShohinFail, ShohinResult } from "./shohin-client.ts";
 import {
   fromShohinStatus,
@@ -529,7 +530,7 @@ export function createShohinTodoProvider(params: {
   function view(person?: string, agentId?: string): ShohinView {
     // Someone else's private task, assigned to this reader, is for the reader alone: its owner
     // let in neither the reader's agents nor the people the service member answers.
-    // So is their own Inbox: `personalAgents` opens personal projects, not notes not yet sorted.
+    // So is their own Inbox: "My agents" opens personal projects, not notes not yet sorted.
     const hidden = (task: ShohinTask): boolean =>
       (task.delegated === true || task.inbox === "personal") &&
       (person === undefined || agentId !== undefined);
@@ -910,12 +911,48 @@ export function createShohinTodoProvider(params: {
     }
   }
 
+  /**
+   * What an agent sees while it helps this person. Core asks for a view for each operation and
+   * can't wait for one, so the person's switch is read once inside it, on first use. When it is
+   * off, this is the plain provider.
+   */
+  function agentView(person: string, agentId: string): ShohinView {
+    const plain = view();
+    const open = view(person, agentId);
+    let allowed: Promise<boolean> | undefined;
+    const isIn = () =>
+      (allowed ??= mayActFor({ ...params, env, owner: principalOf(person), agentId }));
+    const pick = async () => ((await isIn()) ? open : plain);
+    return {
+      id: plain.id,
+      capabilities: plain.capabilities,
+      async list(query: PersonalQuery) {
+        const chosen = await pick();
+        // The plain provider has no personal side, so it would answer work tasks.
+        return chosen === plain && query.personal ? { items: [] } : chosen.list(query);
+      },
+      get: async (id) => (await pick()).get(id),
+      create: async (input) => (await pick()).create(input),
+      update: async (id, patch) => (await pick()).update(id, patch),
+      addNote: async (id, note) => (await pick()).addNote(id, note),
+      listNotes: async (id) => (await pick()).listNotes(id),
+      listProjects: async (visibility) => (await pick()).listProjects(visibility),
+      getProject: async (id) => (await pick()).getProject(id),
+      createProject: async (input) => (await pick()).createProject(input),
+      forAuthor: (author) => ({
+        update: async (id, patch) => (await pick()).forAuthor(author).update(id, patch),
+        createProject: async (input) => (await pick()).forAuthor(author).createProject(input),
+      }),
+    };
+  }
+
   return {
     ...view(),
     forPersonal({ person, agentId }) {
-      const entry = config.people[person];
-      const allowed = agentId === undefined || entry?.personalAgents?.includes(agentId);
-      return entry && allowed ? view(person, agentId) : undefined;
+      if (!config.people[person]) {
+        return undefined;
+      }
+      return agentId === undefined ? view(person) : agentView(person, agentId);
     },
   };
 }

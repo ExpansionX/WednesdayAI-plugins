@@ -8,7 +8,7 @@ import { runTodoProviderConformance } from "wednesdayai/plugin-sdk/testing";
 import { parseTodosShohinConfig } from "./config.ts";
 import { createPlanningTool } from "./planning.ts";
 import { createShohinTodoProvider } from "./provider.ts";
-import { createShohinCall } from "./shohin-client.ts";
+import { createShohinCall, type ShohinCall } from "./shohin-client.ts";
 import { createShowWorkTool } from "./show-work.ts";
 
 // ADR 2712 conformance against a running Shohin (not mocked): every makeProvider() provisions
@@ -110,12 +110,18 @@ if (baseUrl && shohinDir && databaseUrl) {
       baseUrl,
       service: { email: emails.service, tokenEnv: "SHOHIN_SVC" },
       people: {
-        alice: { email: emails.alice, tokenEnv: "SHOHIN_ALICE", personalAgents: ["ops"] },
+        alice: { email: emails.alice, tokenEnv: "SHOHIN_ALICE" },
         bob: { email: emails.bob, tokenEnv: "SHOHIN_BOB" },
       },
       agents: { ops: { email: emails.ops, tokenEnv: "SHOHIN_OPS" } },
     });
-    const call = createShohinCall({ baseUrl, timeoutMs: 60_000 });
+    const shohin = createShohinCall({ baseUrl, timeoutMs: 60_000 });
+    // Only a person can flip a switch, in the app, so alice's list is given here.
+    const agents = [{ email: emails.ops, on: true }];
+    const call: ShohinCall = async (token, tool, args) =>
+      tool === "list_my_agents"
+        ? { ok: true, data: { agents }, replayed: false }
+        : shohin(token, tool, args);
     return { env, config, call, provider: createShohinTodoProvider({ config, call, env }) };
   };
   // The suite writes as the operator, so as the service member, and Shohin never lets an AI member
@@ -223,7 +229,7 @@ if (baseUrl && shohinDir && databaseUrl) {
       const ops = { kind: "agent" as const, id: "ops" };
       const view = provider.forPersonal({ person: "alice", agentId: "ops" });
       if (!view) {
-        throw new Error("ops is in alice's personalAgents");
+        throw new Error("alice has a personal view");
       }
       expect(await view.getProject(home)).toMatchObject({ name: "Home", personal: true });
       const base = { status: "todo", priority: "medium", ownerPerson: "alice" } as const;
@@ -285,7 +291,7 @@ if (baseUrl && shohinDir && databaseUrl) {
       const view = provider.forPersonal({ person: "alice" });
       const opsView = provider.forPersonal({ person: "alice", agentId: "ops" });
       if (!view || !opsView) {
-        throw new Error("alice has a personal view, and ops is in her personalAgents");
+        throw new Error("alice has a personal view, and she let ops in");
       }
       const projects = await view.listProjects({ ownerPerson: "alice" });
       expect(projects.find((project) => project.id === site.id)).toMatchObject({
@@ -331,7 +337,7 @@ if (baseUrl && shohinDir && databaseUrl) {
       const view = provider.forPersonal({ person: "alice" });
       const opsView = provider.forPersonal({ person: "alice", agentId: "ops" });
       if (!view || !opsView) {
-        throw new Error("alice has a personal view, and ops is in her personalAgents");
+        throw new Error("alice has a personal view, and she let ops in");
       }
       const site = await provider
         .forAuthor(alice)

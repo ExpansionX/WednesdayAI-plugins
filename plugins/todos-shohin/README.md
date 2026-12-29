@@ -32,8 +32,7 @@ wednesdayai plugins install @wednesdayai/todos-shohin
           "people": {
             "alice": {
               "email": "alice@example.com",
-              "tokenEnv": "SHOHIN_TOKEN_ALICE",
-              "personalAgents": ["main"]
+              "tokenEnv": "SHOHIN_TOKEN_ALICE"
             }
           },
           "agents": {
@@ -51,7 +50,7 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 | `baseUrl`                        | Shohin's address. Must be https; plain http is accepted only for localhost.                                                                                                                                                        |
 | `service`                        | A Shohin AI member kept for WednesdayAI. Reads go through it, and it writes for the operator and for agents without their own member. It must be an AI member: only those can create work for someone else.                        |
 | `people.<person>`                | Each person key from your identity links, with their Shohin email and the env var holding their Shohin API token.                                                                                                                  |
-| `people.<person>.personalAgents` | Optional. Agent ids that may see and change this person's Shohin personal projects while helping them. Unset: only the person sees them, in the Tasks panel. Needs SDK contract 2.93.                                              |
+| `people.<person>.personalAgents` | No longer used, and still accepted so an older config keeps loading. Each person switches agents on in Shohin instead; see [Personal projects](#how-shohin-maps-onto-tasks).                                                       |
 | `agents.<agentId>`               | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                                                  |
 | `taskRuns`                       | Optional. Lets an agent work on a personal task its owner started; see below.                                                                                                                                                      |
 | `planningAgents`                 | Optional. Agent ids that may keep epics and decisions; see below. Unset: none.                                                                                                                                                     |
@@ -122,8 +121,9 @@ are the action items.
   and a due date, read the answers and comments, add an action item to an epic, and comment.
 - **What it can't do.** Answer or close a decision, change one that was answered, or move or delete
   anything. People answer in Shohin.
-- **Which projects.** Work projects. In a direct chat with someone whose `personalAgents` names the
-  agent, also that person's personal projects, with their token; comments there still name the agent.
+- **Which projects.** Work projects. In a direct chat with someone who switched the agent on under
+  **My agents** in Shohin, also that person's personal projects, with their token; comments there
+  still name the agent.
 - **In which chats.** A direct chat with someone in `people`, and runs that nobody sent, such as a
   scheduled meeting. Never in a group chat.
 - **Whose name.** In work projects, the agent's own member, never the service member. An agent without an entry in
@@ -197,8 +197,11 @@ Shohin with started tasks. It is off until you add both parts below:
   Tasks: Keep files one in their default personal project, Dismiss cancels it. A suggestion waiting
   in the Inbox doesn't expire by itself.
 - **Personal projects.** On WednesdayAI with SDK contract 2.93 or later, a person also sees their own
-  personal projects, and so do the agents in their `personalAgents` in a direct chat. Older
-  versions show none of them. Shohin lets only the owner in, so these reads and writes use the
+  personal projects. So does an agent in a direct chat with them, if they switched it on under
+  **My agents** in Shohin and it has its own entry in `agents`. The plugin asks Shohin each time and
+  keeps nothing, so a switch counts from the agent's next call. If Shohin doesn't answer, or is too
+  old to have that page, the agent stays out and the gateway log says so. Older versions of
+  WednesdayAI show no personal projects. Shohin lets only the owner in, so these reads and writes use the
   person's token, and Shohin's history shows the person even when an agent made the change. A note
   still names the agent. A colleague's personal task assigned to you shows to you, never to your
   agents.
