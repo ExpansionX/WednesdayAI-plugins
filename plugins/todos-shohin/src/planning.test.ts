@@ -143,6 +143,53 @@ describe("shohin_planning", () => {
     expect(writes()).toEqual([]);
   });
 
+  describe("in a direct chat with someone who let the agent in", () => {
+    const settings = {
+      ...raw,
+      people: { alice: { ...raw.people.alice, personalAgents: ["main"] } },
+    };
+    const direct = { runtimeIdentity: { agentId: "main", peerKind: "direct" } };
+    const personal = { get_epic: { ...EPIC, project: PERSONAL }, get_project: PERSONAL };
+
+    it("uses the person's token for their personal project, and signs as the agent", async () => {
+      const { run, writes } = setup(personal, direct, settings);
+      await run({ action: "update_epic", epicId: "e1", text: "x" });
+      await run({ action: "comment", epicId: "e1", text: "Hi" });
+      expect(writes()).toEqual([
+        ["shn_alice", "update_epic", { epicId: "e1", description: "x" }],
+        ["shn_alice", "add_comment", { epicId: "e1", body: "Hi", authorAgentId: "main" }],
+      ]);
+    });
+
+    it("lists their personal projects, and stays itself in work projects", async () => {
+      const { run, calls, writes } = setup({ list_projects: [WORK] }, direct, settings);
+      await run({ action: "projects" });
+      expect(calls).toEqual([
+        ["shn_main", "list_projects", { scope: "organization" }],
+        ["shn_alice", "list_projects", { scope: "personal" }],
+      ]);
+      await run({ action: "comment", epicId: "e1", text: "Hi" });
+      expect(writes()).toEqual([["shn_main", "add_comment", { epicId: "e1", body: "Hi" }]]);
+    });
+
+    it("never uses the person's token in a work project the agent can't open", async () => {
+      const { run, writes } = setup({ get_epic: { code: "NOT_FOUND" } }, direct, settings);
+      expect(await run({ action: "update_epic", epicId: "e1", text: "x" })).toMatchObject({
+        ok: false,
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it.each([{ canonicalIdentity: undefined }, { runtimeIdentity: { agentId: "main" } }])(
+      "stays out in a scheduled run or an unknown kind of chat: %j",
+      async (ctx) => {
+        const { run, calls } = setup(personal, ctx, settings);
+        expect(await run({ action: "epic", epicId: "e1" })).toMatchObject({ ok: false });
+        expect(calls.map(([token]) => token)).toEqual(["shn_main"]);
+      },
+    );
+  });
+
   it("refuses a decision on a task that was handed over, whose project it can't open", async () => {
     const { run } = setup({ get_project: { code: "NOT_FOUND" } });
     expect(await run({ action: "decision", decisionId: "d1" })).toEqual({

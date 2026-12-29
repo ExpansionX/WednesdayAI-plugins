@@ -5,12 +5,14 @@ import {
   type OpenClawPluginApi,
   type OpenClawPluginToolContext,
 } from "wednesdayai/plugin-sdk";
-import { readToken, type TodosShohinConfig } from "./config.ts";
+import { readToken, type ShohinPrincipalConfig, type TodosShohinConfig } from "./config.ts";
 import type { ShohinCall } from "./shohin-client.ts";
 
-// Epics and decisions, for agents named in `planningAgents`. An agent only ever acts as its own
-// member here, and every id is traced to a work project first: Shohin lets an agent read decisions
-// on a personal task that was handed to it, and those must not reach a shared record.
+// Epics and decisions, for agents named in `planningAgents`. An agent acts as its own member in
+// work projects. In a direct chat with someone whose `personalAgents` names it, it also reaches
+// that person's personal projects, with their token. Every id is traced to its project first:
+// Shohin lets an agent read decisions on a personal task that was handed to it, and those must not
+// reach a shared record.
 // Shohin lets any AI member record an answer and type who decided, so there is no way to answer,
 // close, move or delete anything from this tool.
 
@@ -33,10 +35,10 @@ const ACTIONS = [
 ] as const;
 type Action = (typeof ACTIONS)[number];
 
-const DESCRIPTION = `Epics and decisions in Shohin work projects. Use the todos tool for ordinary tasks.
+const DESCRIPTION = `Epics and decisions in Shohin. Use the todos tool for ordinary tasks.
 Read: projects; project (projectId: its epics); epic (epicId: text, action items with status); decisions (epicId: each question with its latest answer); decision (decisionId: options, all answers); comments (epicId or decisionId); members (who can own or be given work).
 Write: create_epic (projectId, title, text); update_epic (epicId, title, text: text replaces all of it, so read it first); ask (epicId, title = the question, text = background with your recommendation first, options, owner, dueDate); edit_question (decisionId, only before it is answered); add_action (epicId, title, text, assignee, dueDate, links); comment (epicId or decisionId, text).
-A person answers a decision in Shohin; you can't, so never write that someone decided unless an answer says so. Everyone in the organization can read all of this: leave out passwords and private matters.`;
+A person answers a decision in Shohin; you can't, so never write that someone decided unless an answer says so. Everyone in the organization can read work projects: leave out passwords and private matters. A project of kind personal is only for the person you are helping: don't repeat it elsewhere.`;
 
 const text = (description: string, maxLength: number) => ({
   type: "string",
@@ -136,10 +138,17 @@ type DecisionDetail = Decision & {
   answers: Answer[];
   commentCount: number;
 };
-type Comment = { body: string; author: Member | null; createdAt: string };
+type Comment = {
+  body: string;
+  author: Member | null;
+  authorAgentId?: string | null;
+  createdAt: string;
+};
 type Assignee = { id: string | null; label: string; email: string | null };
 
 class Refused extends Error {}
+/** Not in a project this turn's member may use here; nothing was written yet. */
+class NotHere extends Refused {}
 
 const nameOf = (member: Member | null) => member?.name || member?.email || null;
 // `decidedBy` is free text, so who really recorded it goes beside it.
@@ -182,37 +191,47 @@ export function createPlanningTool(params: {
   if ((peerKind && peerKind !== "direct") || (!helped && (person || ctx.requesterSenderId))) {
     return null;
   }
+  const own = helped ? config.people[helped] : undefined;
+  const owner = peerKind === "direct" && own?.personalAgents?.includes(agentId) ? own : undefined;
+  // Whose token is in use: the agent's, or the owner's for their personal projects.
+  let acting: ShohinPrincipalConfig = self;
 
   async function run<T>(tool: string, args: Record<string, unknown>): Promise<T> {
-    const result = await params.call(readToken(self!, params.env), tool, args);
+    const result = await params.call(readToken(acting, params.env), tool, args);
     if (!result.ok) {
       // A repeated key answers with what it made the first time.
       const made = result.details?.resourceId;
       if (result.code === "IDEMPOTENCY_CONFLICT" && typeof made === "string") {
         return { id: made } as T;
       }
-      throw new Refused(result.error.slice(0, 500));
+      const Failure = result.code === "NOT_FOUND" ? NotHere : Refused;
+      throw new Failure(result.error.slice(0, 500));
     }
     return result.data as T;
   }
-
-  async function workProject(projectId: string) {
-    const project = await run<Project & { epics: Epic[] }>("get_project", { projectId });
-    if (project.kind === "personal") {
-      throw new Refused("This is a personal project. Only work projects can be used here.");
+  function checkKind(kind: string) {
+    if ((kind === "personal") !== (acting === owner)) {
+      throw new NotHere(
+        kind === "personal"
+          ? "This is a personal project. Only work projects can be used here."
+          : "You can't open this work project.",
+      );
     }
+  }
+
+  async function openProject(projectId: string) {
+    const project = await run<Project & { epics: Epic[] }>("get_project", { projectId });
+    checkKind(project.kind);
     return project;
   }
-  async function workEpic(epicId: string) {
+  async function openEpic(epicId: string) {
     const epic = await run<EpicDetail>("get_epic", { epicId });
-    if (epic.project.kind === "personal") {
-      throw new Refused("This is a personal project. Only work projects can be used here.");
-    }
+    checkKind(epic.project.kind);
     return epic;
   }
-  async function workDecision(decisionId: string) {
+  async function openDecision(decisionId: string) {
     const decision = await run<DecisionDetail>("get_decision", { decisionId });
-    await workProject(decision.projectId);
+    await openProject(decision.projectId);
     return decision;
   }
 
@@ -259,14 +278,18 @@ export function createPlanningTool(params: {
     switch (said("action") as Action) {
       case "projects": {
         const projects = await run<Project[]>("list_projects", { scope: "organization" });
+        if (owner) {
+          acting = owner;
+          projects.push(...(await run<Project[]>("list_projects", { scope: "personal" })));
+        }
         return {
           projects: projects
-            .filter((project) => project.kind !== "personal")
+            .filter((project) => owner || project.kind !== "personal")
             .map(({ id, name, kind, companyName }) => ({ id, name, kind, companyName })),
         };
       }
       case "project": {
-        const { id, name, epics } = await workProject(need("projectId"));
+        const { id, name, epics } = await openProject(need("projectId"));
         return {
           project: { id, name },
           epics: epics.map((epic) => ({
@@ -277,7 +300,7 @@ export function createPlanningTool(params: {
         };
       }
       case "epic": {
-        const epic = await workEpic(need("epicId"));
+        const epic = await openEpic(need("epicId"));
         return {
           epic: {
             id: epic.id,
@@ -299,7 +322,7 @@ export function createPlanningTool(params: {
         };
       }
       case "create_epic": {
-        const { id: projectId } = await workProject(need("projectId"));
+        const { id: projectId } = await openProject(need("projectId"));
         const title = need("title");
         const { id } = await run<Epic>("create_epic", {
           projectId,
@@ -310,7 +333,7 @@ export function createPlanningTool(params: {
         return { id };
       }
       case "update_epic": {
-        const { id: epicId } = await workEpic(need("epicId"));
+        const { id: epicId } = await openEpic(need("epicId"));
         if (!said("title") && !said("text")) {
           throw new Refused("Give a title or text.");
         }
@@ -322,12 +345,12 @@ export function createPlanningTool(params: {
         return { id: epicId };
       }
       case "decisions": {
-        const { id: epicId } = await workEpic(need("epicId"));
+        const { id: epicId } = await openEpic(need("epicId"));
         const decisions = await run<Decision[]>("list_decisions", { epicId });
         return { decisions: decisions.map(showDecision) };
       }
       case "decision": {
-        const decision = await workDecision(need("decisionId"));
+        const decision = await openDecision(need("decisionId"));
         return {
           decision: {
             ...showDecision(decision),
@@ -339,7 +362,7 @@ export function createPlanningTool(params: {
         };
       }
       case "ask": {
-        const { id: epicId } = await workEpic(need("epicId"));
+        const { id: epicId } = await openEpic(need("epicId"));
         const question = need("title");
         const asked = await run<Decision[]>("list_decisions", { epicId });
         const same = asked.find((entry) => entry.question === question);
@@ -358,7 +381,7 @@ export function createPlanningTool(params: {
         return { id };
       }
       case "edit_question": {
-        const decision = await workDecision(need("decisionId"));
+        const decision = await openDecision(need("decisionId"));
         // An answer must keep meaning what it meant when it was given.
         if (
           decision.answers.length > 0 ||
@@ -389,7 +412,7 @@ export function createPlanningTool(params: {
         return { id: decision.id };
       }
       case "add_action": {
-        const epic = await workEpic(need("epicId"));
+        const epic = await openEpic(need("epicId"));
         const title = need("title");
         const links = Array.isArray(input.links)
           ? (input.links as Array<{ url: string; label?: string }>)
@@ -424,13 +447,13 @@ export function createPlanningTool(params: {
           throw new Refused("Give an epicId or a decisionId, not both.");
         }
         const parent = epicId
-          ? { epicId: (await workEpic(epicId)).id }
-          : { decisionId: (await workDecision(decisionId)).id };
+          ? { epicId: (await openEpic(epicId)).id }
+          : { decisionId: (await openDecision(decisionId)).id };
         const comments = await run<Comment[]>("list_comments", parent);
         if (said("action") === "comments") {
           return {
             comments: comments.map((entry) => ({
-              by: nameOf(entry.author),
+              by: entry.authorAgentId ?? nameOf(entry.author),
               at: entry.createdAt,
               text: entry.body,
             })),
@@ -438,10 +461,15 @@ export function createPlanningTool(params: {
         }
         const body = need("text");
         const last = comments.at(-1);
-        if (last?.body === body && last.author?.email.toLowerCase() === self!.email) {
+        if (last?.body === body && last.author?.email.toLowerCase() === acting.email) {
           return { alreadyThere: true };
         }
-        await run("add_comment", { ...parent, body });
+        await run("add_comment", {
+          ...parent,
+          body,
+          // With the owner's token, or it would read as their own words.
+          ...(acting === owner ? { authorAgentId: agentId } : {}),
+        });
         return {};
       }
       case "members": {
@@ -466,16 +494,30 @@ export function createPlanningTool(params: {
     }
   }
 
+  /** As the agent; when the place isn't in a work project it sees, in the owner's personal ones. */
+  async function performAnywhere(input: Record<string, unknown>): Promise<object> {
+    acting = self!;
+    try {
+      return await perform(input);
+    } catch (error) {
+      if (!owner || !(error instanceof NotHere)) {
+        throw error;
+      }
+      acting = owner;
+      return perform(input);
+    }
+  }
+
   return {
     name: PLANNING_TOOL_NAME,
     label: "Shohin planning",
     description: DESCRIPTION,
     parameters: PARAMETERS,
-    // Looking for a repeat and then adding is two calls.
+    // Looking for a repeat and then adding is two calls, and `acting` belongs to one at a time.
     executionMode: "sequential",
     execute: async (_toolCallId: string, input: Record<string, unknown>) => {
       try {
-        return jsonResult({ ok: true, ...(await perform(input)) });
+        return jsonResult({ ok: true, ...(await performAnywhere(input)) });
       } catch (error) {
         if (error instanceof Refused) {
           return jsonResult({ ok: false, detail: error.message });

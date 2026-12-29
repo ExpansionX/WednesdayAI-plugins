@@ -521,6 +521,38 @@ if (baseUrl && shohinDir && databaseUrl) {
       const hidden = await run({ action: "decision", decisionId: secret.id });
       expect(hidden.ok).toBe(false);
       expect(JSON.stringify(hidden)).not.toContain("Secret");
+
+      // In a direct chat with alice, who let ops in, the same tool keeps her personal epic too.
+      const inChat = createPlanningTool({
+        api: { logger: { warn: vi.fn() } } as never,
+        config: { ...config, planningAgents: ["ops"] },
+        call,
+        ctx: {
+          agentId: "ops",
+          canonicalIdentity: "alice",
+          runtimeIdentity: { agentId: "ops", peerKind: "direct" },
+        } as never,
+        env,
+      });
+      const chat = async (input: object) =>
+        (await inChat!.execute("c1", input as never)).details as { ok: boolean; id: string };
+      expect(await chat({ action: "projects" })).toMatchObject({
+        projects: expect.arrayContaining([
+          expect.objectContaining({ name: "Operations" }),
+          expect.objectContaining({ name: "Home", kind: "personal" }),
+        ]),
+      });
+      const mine = await chat({ action: "create_epic", projectId: home.id, title: "Own" });
+      const place = { epicId: mine.id };
+      expect(await chat({ action: "ask", ...place, title: "Which?" })).toMatchObject({ ok: true });
+      expect(await chat({ action: "add_action", ...place, title: "Book" })).toMatchObject({
+        ok: true,
+      });
+      expect(await chat({ action: "comment", ...place, text: "Done" })).toMatchObject({ ok: true });
+      expect(await chat({ action: "comments", ...place })).toMatchObject({
+        comments: [{ by: "ops", text: "Done" }],
+      });
+      expect((await run({ action: "epic", ...place })).ok).toBe(false);
     });
 
     it("shows an agent with no person only the unowned tasks it holds", async () => {
