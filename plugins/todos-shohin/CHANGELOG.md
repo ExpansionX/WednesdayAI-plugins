@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0 (2026-12-29)
+
+## What's Changed
+* docs(todos-shohin): say that newer versions explain a refused move by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/54
+* feat(todos-shohin): let named agents keep epics and decisions by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/56
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.7.0...todos-shohin-v1.8.0
+
 ## 1.7.0 (2026-12-28)
 
 ## What's Changed
