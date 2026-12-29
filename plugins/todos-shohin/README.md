@@ -226,6 +226,9 @@ Shohin with started tasks. It is off until you add both parts below:
   lists, with one warning in the gateway log. Opening or changing it fails and names the status.
 - **Links and status together.** Links are saved before the task moves, so they stay when Shohin
   refuses the move. Other fields are saved after it.
+- **Task text.** Shohin keeps a description as Markdown. With SDK contract 2.124 or later, ticking a
+  box saves that one item with `tick_task_item`, also on a personal task handed to you, and a text
+  edit is refused if someone changed the text since you opened it.
 - **Epics, subtasks and time** stay Shohin features. The `todos` tool and the Tasks panel don't show
   them; `shohin_planning` covers epics.
 
