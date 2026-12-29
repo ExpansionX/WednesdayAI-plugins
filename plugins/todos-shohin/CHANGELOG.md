@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.11.0 (2026-12-29)
+
+## What's Changed
+* feat(todos-shohin): save one ticked box, and refuse an edit on text that changed by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/64
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.10.0...todos-shohin-v1.11.0
+
 ## 1.10.0 (2026-12-29)
 
 ## What's Changed
