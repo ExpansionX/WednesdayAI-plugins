@@ -32,8 +32,12 @@ import {
 // organization project. Personal projects are reached only through forPersonal(), which reads and
 // writes them with that person's own token, because Shohin shows them to nobody else. The default
 // project is the "no project" bucket: its tasks report no projectId and it is never listed.
+// It is a work project that everyone's agents can read, so what an agent saves for a person without
+// a project goes to that person's own Inbox in Shohin instead, for them to sort.
 
 const DEFAULT_PROJECT_NAME = "WednesdayAI tasks";
+// Core's TODO_SUGGESTED_TAG: a promise noticed in chat that the person hasn't kept yet.
+const SUGGESTED_TAG = "suggested";
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
@@ -42,7 +46,12 @@ const MAX_LIMIT = 200;
 type PersonalTodo = Todo & { personal?: true };
 type PersonalProject = TodoProject & { personal?: true };
 // Since SDK contract 2.109: whose project it is, and where a personal task goes by default.
-type LabelledProject = PersonalProject & { companyName?: string | null; isDefault?: true };
+// `description` since 2.122.
+type LabelledProject = PersonalProject & {
+  companyName?: string | null;
+  isDefault?: true;
+  description?: string;
+};
 // Core's todos tool answers the todo it gets, so an agent reads this without a change to the contract.
 type RemindedTodo = Todo & { reminder?: string };
 type PersonalQuery = TodoListQuery & { personal?: boolean };
@@ -85,6 +94,7 @@ type ShohinProject = {
   kind: string;
   status: string;
   requestedById: string | null;
+  description?: string | null;
   /** Shohin ADR-0029; an older Shohin sends neither. */
   companyName?: string | null;
   isDefaultPersonal?: boolean;
@@ -126,6 +136,9 @@ const MOVE_REFUSED_CODES = new Set([
 // todos_show_work: a fixed tool list may leave that out, and the provider can't see the list.
 const NOTHING_TO_SEE =
   "People will see nothing to look at on this task. Add a file or a comment to it if you have a tool for that, or a web link (todos update with links, and the ones it already has). If you can't, say in your reply what you did and how to check it.";
+
+const IN_THEIR_INBOX =
+  "Saved to the person's own Inbox in Shohin, without a project. Only they can open it there, so don't look for it or save it again. If you are talking with them, tell them it is there to sort.";
 
 function failure(tool: string, result: ShohinFail): Error {
   if (result.code === "NOT_FOUND") {
@@ -442,7 +455,62 @@ export function createShohinTodoProvider(params: {
       ownerPerson: (project.requestedById && personById.get(project.requestedById)) || null,
       archived: project.status === "archived",
       ...(project.companyName !== undefined ? { companyName: project.companyName } : {}),
+      ...(project.description ? { description: project.description } : {}),
     };
+  }
+
+  /**
+   * Saves an agent's task in the person's own Inbox, with the person's token: Shohin lets nobody
+   * else in. The answer repeats what the agent sent, never the stored item, which the person may
+   * have changed since.
+   */
+  async function createInInbox(
+    input: TodoCreateRecord,
+    ownerPerson: string,
+  ): Promise<{ todo: RemindedTodo; created: boolean }> {
+    const token = readToken(principalOf(ownerPerson), env);
+    // Shohin records the person as its author, so the text says who really saved it.
+    const assignee = input.assigneeAgent ?? input.assigneePerson;
+    const from = [
+      `Saved by ${input.createdBy.id ?? "an agent"}.`,
+      ...(assignee && assignee !== ownerPerson ? [`To be done by ${assignee}.`] : []),
+    ].join(" ");
+    const result = await call(token, "add_to_inbox", {
+      title: input.title,
+      description: input.description ? `${input.description}\n\n${from}` : from,
+      ...(input.dueAt ? { dueDate: input.dueAt } : {}),
+      personal: true,
+      ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+    });
+    const existing = result.ok ? undefined : result.details?.resourceId;
+    if (!result.ok && !(result.code === "IDEMPOTENCY_CONFLICT" && typeof existing === "string")) {
+      throw failure("add_to_inbox", result);
+    }
+    const id = result.ok ? (result.data as ShohinTask).id : String(existing);
+    const created = result.ok && !result.replayed;
+    if (
+      created &&
+      (input.tags.length > 0 || input.links.length > 0 || input.priority !== "medium")
+    ) {
+      // The Inbox takes only text and a date. The item exists by now, so a failure here must not
+      // make the caller save it again.
+      const { tags, links, priority } = input;
+      await run(token, "update_task", { taskId: id, tags, links, priority }).catch(
+        (error: unknown) =>
+          params.warn?.(`todos-shohin: saved ${id} without its tags and links: ${String(error)}`),
+      );
+    }
+    const now = new Date().toISOString();
+    const { idempotencyKey: _key, assigneeAgent: _agent, assigneePerson: _person, ...sent } = input;
+    const todo: PersonalTodo = {
+      ...sent,
+      id,
+      status: "backlog",
+      createdAt: now,
+      updatedAt: now,
+      personal: true,
+    };
+    return { todo: { ...todo, reminder: IN_THEIR_INBOX }, created };
   }
 
   async function listOwnProjects(): Promise<TodoProject[]> {
@@ -555,7 +623,8 @@ export function createShohinTodoProvider(params: {
         if (!task) {
           return null;
         }
-        const personal = await personalIds();
+        const own = await personalProjects();
+        const personal: ReadonlySet<string> = new Set(own.map((project) => project.id));
         // Only its owner can write a personal task, so an agent let in writes with their token.
         const token = isPersonal(task, personal) ? personToken() : tokenOf(author);
         // Crossing changes who can see the task, so only the person makes that call; the Tasks panel
@@ -610,16 +679,24 @@ export function createShohinTodoProvider(params: {
           delete details.links;
         }
         let status = task.status as ShohinStatus;
+        // Kept from the person's own Inbox without naming a project: it goes where their private
+        // tasks go, because Shohin starts nothing outside a project.
+        const starts = target !== undefined && target !== "backlog" && target !== "cancelled";
+        const into =
+          patch.projectId ??
+          (task.inbox === "personal" && starts
+            ? own.find((project) => project.isDefaultPersonal)?.id
+            : undefined);
         // Shohin starts an Inbox task only once it has a project, so that move comes first. An
         // `inbox` status can't enter a project; "no project" leaves the task where it is.
-        if (task.inbox && patch.projectId) {
+        if (task.inbox && into) {
           if (target !== undefined && target !== "cancelled" && !isShohinTerminal(status)) {
             // In one call, so a refused start (no approved plan) leaves it in the Inbox.
             status = "todo";
           } else if (status === "inbox") {
             status = "backlog";
           }
-          await run(token, "move_task", { taskId: id, projectId: patch.projectId, status });
+          await run(token, "move_task", { taskId: id, projectId: into, status });
         }
         // The status walk is the step Shohin can refuse (open subtasks, prerequisites), so it
         // runs before the field edits.
@@ -666,6 +743,15 @@ export function createShohinTodoProvider(params: {
         if (statuses && statuses.length === 0) {
           return { items: [] };
         }
+        // Shohin leaves the Inbox out of lists unless asked. Suggestions wait there, for the person.
+        if (
+          person !== undefined &&
+          agentId === undefined &&
+          query.tag === SUGGESTED_TAG &&
+          statuses?.includes("backlog")
+        ) {
+          statuses.push("inbox");
+        }
         const args: Record<string, unknown> = {
           scope: scopeOf(person === undefined ? false : query.personal),
           sort: query.sort === "due" ? "due" : "updated",
@@ -704,6 +790,9 @@ export function createShohinTodoProvider(params: {
 
       async create(input: TodoCreateRecord) {
         const target = shohinStatusOf(input.status);
+        if (input.createdBy.kind === "agent" && input.ownerPerson && !input.projectId) {
+          return createInInbox(input, input.ownerPerson);
+        }
         const personal = await personalIds();
         const inPersonal = input.projectId !== undefined && personal.has(input.projectId);
         const token = inPersonal ? personToken() : tokenOf(input.createdBy);
@@ -815,6 +904,7 @@ export function createShohinTodoProvider(params: {
           archived: project.status === "archived",
           personal: true as const,
           ...(project.isDefaultPersonal ? { isDefault: true as const } : {}),
+          ...(project.description ? { description: project.description } : {}),
         })),
       ];
     }

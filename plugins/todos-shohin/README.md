@@ -46,17 +46,17 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 }
 ```
 
-| Key                              | Meaning                                                                                                                                                                                                     |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `baseUrl`                        | Shohin's address. Must be https; plain http is accepted only for localhost.                                                                                                                                 |
-| `service`                        | A Shohin AI member kept for WednesdayAI. Reads go through it, and it writes for the operator and for agents without their own member. It must be an AI member: only those can create work for someone else. |
-| `people.<person>`                | Each person key from your identity links, with their Shohin email and the env var holding their Shohin API token.                                                                                           |
-| `people.<person>.personalAgents` | Optional. Agent ids that may see and change this person's Shohin personal projects while helping them. Unset: only the person sees them, in the Tasks panel. Needs SDK contract 2.93.                       |
-| `agents.<agentId>`               | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                           |
-| `taskRuns`                       | Optional. Lets an agent work on a personal task its owner started; see below.                                                                                                                               |
-| `planningAgents`                 | Optional. Agent ids that may keep epics and decisions; see below. Unset: none.                                                                                                                              |
-| `defaultProjectId`               | Optional. The Shohin project for tasks created without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member.                                                          |
-| `timeoutMs`                      | Optional. Per request, default 15000.                                                                                                                                                                       |
+| Key                              | Meaning                                                                                                                                                                                                                            |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `baseUrl`                        | Shohin's address. Must be https; plain http is accepted only for localhost.                                                                                                                                                        |
+| `service`                        | A Shohin AI member kept for WednesdayAI. Reads go through it, and it writes for the operator and for agents without their own member. It must be an AI member: only those can create work for someone else.                        |
+| `people.<person>`                | Each person key from your identity links, with their Shohin email and the env var holding their Shohin API token.                                                                                                                  |
+| `people.<person>.personalAgents` | Optional. Agent ids that may see and change this person's Shohin personal projects while helping them. Unset: only the person sees them, in the Tasks panel. Needs SDK contract 2.93.                                              |
+| `agents.<agentId>`               | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                                                  |
+| `taskRuns`                       | Optional. Lets an agent work on a personal task its owner started; see below.                                                                                                                                                      |
+| `planningAgents`                 | Optional. Agent ids that may keep epics and decisions; see below. Unset: none.                                                                                                                                                     |
+| `defaultProjectId`               | Optional. The Shohin work project for tasks that a person, or the gateway itself, creates without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member. An agent's go to the person's Inbox. |
+| `timeoutMs`                      | Optional. Per request, default 15000.                                                                                                                                                                                              |
 
 Tokens are Shohin `user` API tokens (`shn_…`, read-write), one per member. A person makes theirs
 under **Settings → Account → MCP API Tokens**. An admin adds the AI members, and makes their tokens,
@@ -190,6 +190,12 @@ Shohin with started tasks. It is off until you add both parts below:
   agents makes two tasks.
 - **Projects.** Shared tasks live in organization projects, which the service member can read.
   Tasks in the default project show no project in Tasks.
+- **Agent tasks without a project.** What an agent saves for a person without a project goes to that
+  person's own Inbox in Shohin, with their token, because everyone's agents can read a work project.
+  The text says which agent saved it, and who should do it if it named someone. Agents can't open it
+  there. This includes the `suggested` tasks noticed in chat. The person sees those under Suggested in
+  Tasks: Keep files one in their default personal project, Dismiss cancels it. A suggestion waiting
+  in the Inbox doesn't expire by itself.
 - **Personal projects.** On WednesdayAI with SDK contract 2.93 or later, a person also sees their own
   personal projects, and so do the agents in their `personalAgents` in a direct chat. Older
   versions show none of them. Shohin lets only the owner in, so these reads and writes use the
@@ -204,7 +210,8 @@ Shohin with started tasks. It is off until you add both parts below:
 - **Statuses.** Shohin has no `blocked` status (it derives blocked from dependencies), so Tasks
   offers the other six and refuses `blocked`. The provider walks Shohin's allowed transitions.
 - **Inbox and Planning.** Opened by id, a Shohin task in its Inbox or in Planning shows as
-  `backlog`. Shohin leaves both out of lists, so Tasks doesn't list them, not even under `backlog`.
+  `backlog`. Shohin leaves both out of lists, so Tasks doesn't list them, not even under `backlog`,
+  except a person's own suggestions.
   An Inbox task has no project; give it one to start it. A note in a person's own Inbox opens for
   them alone, never for their agents. A task in Planning starts once its plan is approved in Shohin,
   or a person starts it there.
