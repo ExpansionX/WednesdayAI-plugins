@@ -1,5 +1,12 @@
 # WednesdayAI Plugins — Agent & Contributor Guidelines
 
+## How we build
+
+Build the smallest version that works, ship it, then improve it from real use. Don't add limits,
+locks, warnings or approval steps David didn't ask for. Only something David asked for that
+doesn't work, or a likely data loss, leak or injury, holds up a release. Every other concern is
+one line in the Shohin backlog. Children's safety in Pebble and Pip stays as David set it.
+
 ## Fork Identity
 
 - **Repo**: https://github.com/ExpansionX/WednesdayAI-plugins
