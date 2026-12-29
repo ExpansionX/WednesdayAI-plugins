@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runTodoProviderConformance } from "wednesdayai/plugin-sdk/testing";
 import { parseTodosShohinConfig } from "./config.ts";
+import { createPlanningTool } from "./planning.ts";
 import { createShohinTodoProvider } from "./provider.ts";
 import { createShohinCall } from "./shohin-client.ts";
 import { createShowWorkTool } from "./show-work.ts";
@@ -420,6 +421,106 @@ if (baseUrl && shohinDir && databaseUrl) {
       } finally {
         await fs.rm(workspace, { recursive: true, force: true });
       }
+    });
+
+    it("keeps a meeting record: an epic, a question, its answer and an action item", async () => {
+      const { env, config, call } = await makeOrg();
+      const alice = env.SHOHIN_ALICE ?? "";
+      const byAlice = async (tool: string, args: Record<string, unknown>) => {
+        const result = await call(alice, tool, args);
+        if (!result.ok) {
+          throw new Error(`${tool}: ${result.error}`);
+        }
+        return result.data as { id: string };
+      };
+      const tool = createPlanningTool({
+        api: { logger: { warn: vi.fn() } } as never,
+        config: { ...config, planningAgents: ["ops"] },
+        call,
+        ctx: { agentId: "ops", canonicalIdentity: "alice" } as never,
+        env,
+      });
+      const run = async (input: object) => {
+        const { details } = await tool!.execute("c1", input as never);
+        return details as { ok: boolean; id: string } & Record<string, unknown>;
+      };
+      const work = await byAlice("create_project", { name: "Operations", kind: "internal" });
+      const home = await byAlice("create_project", { name: "Home", kind: "personal" });
+
+      const { projects } = (await run({ action: "projects" })) as never as {
+        projects: Array<{ name: string }>;
+      };
+      expect(projects.map(({ name }) => name)).toContain("Operations");
+      expect(projects.map(({ name }) => name)).not.toContain("Home");
+      expect((await run({ action: "project", projectId: home.id })).ok).toBe(false);
+
+      const newEpic = {
+        action: "create_epic",
+        projectId: work.id,
+        title: "3 January",
+        text: "Sum",
+      };
+      const { id: epicId } = await run(newEpic);
+      expect((await run({ ...newEpic, text: "Other" })).id).toBe(epicId);
+      expect((await run({ action: "update_epic", epicId, text: "**Summary**" })).ok).toBe(true);
+
+      const question = {
+        action: "ask",
+        epicId,
+        title: "Restart?",
+        text: "I recommend yes.",
+        options: [{ label: "Yes" }, { label: "No" }],
+        dueDate: "2027-01-05",
+      };
+      const { id: decisionId } = await run(question);
+      expect(await run(question)).toMatchObject({ id: decisionId, alreadyThere: true });
+      const edit = {
+        action: "edit_question",
+        decisionId,
+        options: [{ label: "Yes" }, { label: "Later" }],
+      };
+      expect(await run(edit)).toMatchObject({ ok: true });
+      await byAlice("decide", { decisionId, answer: "Go ahead" });
+      expect(await run({ action: "decisions", epicId })).toMatchObject({
+        decisions: [{ status: "decided", latestAnswer: { answer: "Go ahead" } }],
+      });
+      expect((await run(edit)).ok).toBe(false);
+      await byAlice("add_comment", { decisionId, body: "By Friday" });
+      expect(await run({ action: "comments", decisionId })).toMatchObject({
+        comments: [{ text: "By Friday" }],
+      });
+      expect((await run({ action: "comment", epicId, text: "Written up" })).ok).toBe(true);
+
+      const action = {
+        action: "add_action",
+        epicId,
+        title: "Trace the gap",
+        assignee: "ops",
+        dueDate: "2027-01-06",
+        links: [{ url: "https://example.test/a", label: "Ticket" }],
+      };
+      const { id: taskId } = await run(action);
+      expect((await run(action)).id).toBe(taskId);
+      expect(await run({ action: "epic", epicId })).toMatchObject({
+        epic: { text: "**Summary**" },
+        actions: [{ id: taskId, status: "todo", assignee: expect.stringContaining("Ops") }],
+      });
+      expect((await call(alice, "get_task", { taskId })) as object).toMatchObject({
+        data: { requestedBy: { email: config.people.alice?.email } },
+      });
+
+      // A question on a personal task handed to the agent never reaches the record.
+      const own = await byAlice("create_task", {
+        projectId: home.id,
+        title: "Private",
+        assigneeId: (await call(alice, "get_task", { taskId }).then(
+          (r) => (r as never as { data: { assignee: { id: string } } }).data.assignee.id,
+        )) as string,
+      });
+      const secret = await byAlice("create_decision", { taskId: own.id, question: "Secret?" });
+      const hidden = await run({ action: "decision", decisionId: secret.id });
+      expect(hidden.ok).toBe(false);
+      expect(JSON.stringify(hidden)).not.toContain("Secret");
     });
 
     it("shows an agent with no person only the unowned tasks it holds", async () => {

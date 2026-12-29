@@ -59,6 +59,7 @@
           "maxPerDay": { "type": "integer", "minimum": 1 }
         }
       },
+      "planningAgents": { "type": "array", "items": { "type": "string", "minLength": 1 } },
       "defaultProjectId": { "type": "string" },
       "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 120000 }
     }
@@ -83,6 +84,10 @@
     "taskRuns": {
       "label": "Work on started tasks",
       "help": "Lets an agent work on a personal task when its owner starts it in Shohin. Off unless enabled is true and the ownTaskRuns grant names the person and the agent. web: also look up questions the owner approved. memoryTools: read-only memory tools the agent may use. maxPerDay: new pieces of work an agent takes on a day; unset means no limit."
+    },
+    "planningAgents": {
+      "label": "Agents that keep epics and decisions",
+      "help": "Agent ids that get the shohin_planning tool, for work projects only. Each needs its own entry under Agents. Unset: no agent gets it."
     },
     "defaultProjectId": {
       "label": "Default project",
