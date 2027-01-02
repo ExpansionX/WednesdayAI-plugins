@@ -91,8 +91,8 @@
       "help": "Agent ids that get the shohin_planning tool, for work projects, and for the personal projects of a person who switched them on under My agents in Shohin, in a direct chat. Each needs its own entry under Agents. Unset: no agent gets it."
     },
     "guideAgents": {
-      "label": "Agents that read guides",
-      "help": "Agent ids that get the read-only shohin_guides tool, to list and open published Shohin guides. Each needs its own entry under Agents. Unset: no agent gets it."
+      "label": "Agents that use guides",
+      "help": "Agent ids that get the shohin_guides tool, to list and open published Shohin guides and save a changed one as a draft. Only a person can publish it, in Shohin. Each needs its own entry under Agents. Unset: no agent gets it."
     },
     "defaultProjectId": {
       "label": "Default project",

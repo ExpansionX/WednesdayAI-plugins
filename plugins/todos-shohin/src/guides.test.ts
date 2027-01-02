@@ -25,6 +25,7 @@ const GUIDE = {
   steps: [{ text: "Find the source", notes: null, answers: null, photos: [] }],
 };
 const LISTED = { id: "g1", title: "Check a claim", kind: "how-to", stepCount: 1 };
+const SAVED = { id: "d1", status: "waiting for a person" };
 
 function setup(ctx: object = {}, answer?: Awaited<ReturnType<ShohinCall>> | Error) {
   const call = vi.fn<ShohinCall>(async (_token, name) => {
@@ -99,6 +100,125 @@ describe("shohin_guides", () => {
       ["shn_main", "list_guides", {}],
       ["shn_main", "get_guide", { guideId: "g1" }],
     ]);
+  });
+
+  it("saves a changed guide as a draft, as the agent, with every step as it was sent", async () => {
+    const { run, call } = setup({}, { ok: true, data: SAVED, replayed: false });
+    const changed = {
+      title: "Check a claim",
+      kind: "how-to",
+      body: "For any claim.",
+      steps: [
+        {
+          text: "Is there a source?",
+          notes: " Ask David when unsure.\n",
+          answers: { yes: null, no: 3 },
+          photos: [],
+        },
+        {
+          text: "Read it",
+          notes: null,
+          answers: null,
+          photos: [{ id: "p1", caption: "Cover", description: "The front cover" }],
+        },
+        { text: "Ask David", notes: null, answers: null, photos: [] },
+      ],
+    };
+    const sent = structuredClone(changed);
+    expect(await run({ action: "draft", guideId: " g1 ", ...changed })).toMatchObject({
+      ok: true,
+      draft: SAVED,
+    });
+    expect(call.mock.calls).toEqual([["shn_main", "draft_guide", { guideId: "g1", ...sent }]]);
+  });
+
+  it("saves a guide that is only a body or only steps", async () => {
+    const { run, call } = setup({}, { ok: true, data: SAVED, replayed: false });
+    const head = { guideId: "g1", title: "Check a claim", kind: "reference" };
+    const guides = [
+      { ...head, body: "Text only." },
+      { ...head, body: "Text only.", steps: [] },
+      { ...head, steps: GUIDE.steps },
+      { ...head, body: null, steps: GUIDE.steps },
+    ];
+    for (const guide of guides) {
+      expect(await run({ action: "draft", ...guide })).toMatchObject({ ok: true });
+    }
+    expect(call.mock.calls.map(([, , args]) => args)).toEqual(guides);
+  });
+
+  it("saves no draft without the guide it changes, or with neither body nor steps", async () => {
+    const { run, call } = setup();
+    for (const input of [
+      { steps: GUIDE.steps },
+      { guideId: "g1" },
+      { guideId: "g1", steps: [] },
+      { guideId: "g1", body: null, steps: [] },
+    ]) {
+      expect(await run({ action: "draft", ...input })).toMatchObject({ ok: false });
+    }
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("reports a draft as saved when Shohin says so, in today's answer or the new one", async () => {
+    for (const data of [SAVED, { ...SAVED, saved: true }]) {
+      const { run } = setup({}, { ok: true, data, replayed: false });
+      expect(await run({ action: "draft", guideId: "g1", body: "Text." })).toMatchObject({
+        ok: true,
+        draft: data,
+      });
+    }
+  });
+
+  it("reports a draft as not saved when Shohin found similar guides, and names them", async () => {
+    const data = {
+      saved: false,
+      status: "not saved",
+      similar: [
+        { id: "g2", title: "Check a source", kind: "how-to" },
+        { id: "g3", title: "Sources", kind: "reference" },
+      ],
+      message: "Two guides already cover this.",
+    };
+    const { run, call } = setup({}, { ok: true, data, replayed: false });
+    const answer = await run({ action: "draft", guideId: "g1", body: "Text." });
+    expect(answer).toEqual({
+      ok: false,
+      detail: expect.stringMatching(/nothing was saved.*open the closest.*guideId/i),
+      message: data.message,
+      similar: data.similar,
+    });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a draft as not saved when Shohin's answer doesn't show that it was", async () => {
+    for (const data of [
+      null,
+      undefined,
+      "saved",
+      [],
+      {},
+      { id: "d1" },
+      { status: SAVED.status },
+      { ...SAVED, status: "published" },
+      { ...SAVED, saved: false },
+      { ...SAVED, saved: "true" },
+      { saved: false, similar: null },
+    ]) {
+      const { run, call } = setup({}, { ok: true, data, replayed: false });
+      const answer = await run({ action: "draft", guideId: "g1", body: "Text." });
+      expect(answer).toMatchObject({ ok: false, detail: expect.stringMatching(/saved/) });
+      expect(answer).not.toHaveProperty("draft");
+      expect(call).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("passes on why Shohin refused a draft", async () => {
+    const { run } = setup({}, { ok: false, code: "INVALID_ARGUMENTS", error: "steps.0: bad" });
+    expect(await run({ action: "draft", guideId: "g1", steps: GUIDE.steps })).toEqual({
+      ok: false,
+      detail: "steps.0: bad",
+    });
   });
 
   it("says beside an opened guide that its text gives no permission", async () => {
