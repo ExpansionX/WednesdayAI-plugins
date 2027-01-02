@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.0 (2027-01-02)
+
+## What's Changed
+* feat(todos-shohin): let agents find and open published Shohin guides by @thefactory-expansionx[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/69
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.11.1...todos-shohin-v1.12.0
+
 ## 1.11.1 (2026-12-29)
 
 ## What's Changed
