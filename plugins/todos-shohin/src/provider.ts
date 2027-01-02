@@ -56,7 +56,7 @@ type LabelledProject = PersonalProject & {
 // Core's todos tool answers the todo it gets, so an agent reads this without a change to the contract.
 type RemindedTodo = Todo & { reminder?: string };
 // Read by agents with the shohin_guides tool.
-type GuidedTodo = PersonalTodo & { guides?: Array<{ id: string; title: string }> };
+type GuidedTodo = PersonalTodo & { guide?: { id: string; title: string } };
 // Since SDK contract 2.124: the text an edit was made on, and the one tick box it changes.
 type TextPatch = TodoPatch & {
   previousDescription?: string;
@@ -85,8 +85,8 @@ type ShohinTask = {
   notes?: ShohinNote[];
   /** Someone else's personal task, assigned to the reading member. */
   delegated?: boolean;
-  /** Published guides on the task; an older Shohin sends none. */
-  guides?: Array<{ id: string; title: string }>;
+  /** The published guide the task follows. Only `get_task` sends it, and not an older Shohin. */
+  guide?: { id: string; title: string } | null;
   /** Whose Inbox the task waits in, without a project yet (Shohin ADR-0030). */
   inbox?: "internal" | "personal" | null;
 };
@@ -609,8 +609,8 @@ export function createShohinTodoProvider(params: {
         ...(task.completedAt ? { completedAt: task.completedAt } : {}),
         providerUrl: `${config.baseUrl}/dashboard/tasks/${encodeURIComponent(task.id)}`,
         ...(isPersonal(task, personal) ? { personal: true as const } : {}),
-        ...(config.guideAgents?.length && task.guides?.length
-          ? { guides: task.guides.map(({ id, title }) => ({ id, title })) }
+        ...(config.guideAgents?.length && task.guide
+          ? { guide: { id: task.guide.id, title: task.guide.title } }
           : {}),
       };
     }

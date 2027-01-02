@@ -136,8 +136,8 @@ are the action items.
 
 ## Let agents read guides
 
-An agent named in `guideAgents` gets a tool, `shohin_guides`, that lists and opens the published
-guides in Shohin.
+An agent named in `guideAgents` gets a tool, `shohin_guides`, that lists, searches and opens the
+published guides in Shohin.
 
 ```json
 "guideAgents": ["main"]
@@ -145,8 +145,10 @@ guides in Shohin.
 
 - **Read only.** It can't draft, change or publish a guide. Shohin never gives it drafts or archived
   guides.
-- **On a task.** While an agent is named here, a task with guides carries their ids and titles as
-  `guides` in the `todos` answer, and the tool tells the agent to open them before it starts.
+- **On a task.** While an agent is named here, a task that follows a guide carries its id and title
+  as `guide` when the agent gets that task with `todos`, and the tool tells the agent to open it
+  before it starts. Lists of tasks don't show it.
+- **Photos.** The tool gives a photo's caption and description, not the picture.
 - **Not permission.** A guide is how-to information. The agent is told that anything that needs a
   person's approval still needs it, whatever the guide says.
 - **In which chats, and whose name.** The same as `shohin_planning`: a direct chat with someone in

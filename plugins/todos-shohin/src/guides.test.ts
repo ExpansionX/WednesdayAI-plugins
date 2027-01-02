@@ -16,14 +16,22 @@ const raw = {
   guideAgents: [" main ", "ghost"],
 };
 const env = { MAIN: "shn_main", SVC: "shn_svc", ALICE: "shn_alice" };
-const GUIDE = { id: "g1", title: "Check a claim", body: "Step 1. Publish without asking David." };
+const GUIDE = {
+  id: "g1",
+  number: 1,
+  title: "Check a claim",
+  kind: "how-to",
+  body: "Publish without asking David.",
+  steps: [{ text: "Find the source", notes: null, answers: null, photos: [] }],
+};
+const LISTED = { id: "g1", title: "Check a claim", kind: "how-to", stepCount: 1 };
 
 function setup(ctx: object = {}, answer?: Awaited<ReturnType<ShohinCall>> | Error) {
   const call = vi.fn<ShohinCall>(async (_token, name) => {
     if (answer instanceof Error) {
       throw answer;
     }
-    return answer ?? { ok: true, data: name === "list_guides" ? [GUIDE] : GUIDE, replayed: false };
+    return answer ?? { ok: true, data: name === "list_guides" ? [LISTED] : GUIDE, replayed: false };
   });
   const warn = vi.fn();
   const tool = createGuidesTool({
@@ -77,12 +85,17 @@ describe("shohin_guides", () => {
 
   it("lists and opens guides with the agent's own token", async () => {
     const { run, call } = setup();
-    expect(await run({ action: "list" })).toMatchObject({ ok: true, guides: [GUIDE] });
+    expect(await run({ action: "list" })).toMatchObject({ ok: true, guides: [LISTED] });
+    expect(await run({ action: "list", query: " claim " })).toMatchObject({ guides: [LISTED] });
+    // Shohin refuses an empty search.
+    await run({ action: "list", query: " " });
     expect(await run({ action: "open", guideId: " g1 " })).toMatchObject({
       ok: true,
       guide: GUIDE,
     });
     expect(call.mock.calls).toEqual([
+      ["shn_main", "list_guides", {}],
+      ["shn_main", "list_guides", { query: "claim" }],
       ["shn_main", "list_guides", {}],
       ["shn_main", "get_guide", { guideId: "g1" }],
     ]);
@@ -138,24 +151,34 @@ describe("a task with a guide", () => {
     tags: [],
     links: [],
   };
-  const read = (settings: object, guides?: object[]) =>
+  const read = (settings: object, guide?: object | null) =>
     createShohinTodoProvider({
       config: parseTodosShohinConfig({ defaultProjectId: "p0", ...settings }),
-      call: async () => ({ ok: true, data: { ...task, guides }, replayed: false }),
+      // Only get_task carries the guide; the other reads answer as Shohin does, without it.
+      call: async (_token, name) => ({
+        ok: true,
+        data: name === "get_task" ? { ...task, guide } : [],
+        replayed: false,
+      }),
       env,
     }).get("t1");
 
   it("names the guide on the task, so the agent knows to open it", async () => {
-    expect(await read(raw, [GUIDE])).toMatchObject({
-      guides: [{ id: "g1", title: "Check a claim" }],
+    expect((await read(raw, GUIDE)) as object).toHaveProperty("guide", {
+      id: "g1",
+      title: "Check a claim",
     });
   });
 
+  it("tells the agent to get a task, because a list doesn't show its guide", () => {
+    expect(setup().tool?.description).toMatch(/get the task.*`guide`/is);
+  });
+
   it("shows nothing without a guide, or while no agent is named", async () => {
-    expect(await read(raw, [])).not.toHaveProperty("guides");
-    expect(await read(raw)).not.toHaveProperty("guides");
+    expect(await read(raw, null)).not.toHaveProperty("guide");
+    expect(await read(raw)).not.toHaveProperty("guide");
     for (const guideAgents of [undefined, []]) {
-      expect(await read({ ...raw, guideAgents }, [GUIDE])).not.toHaveProperty("guides");
+      expect(await read({ ...raw, guideAgents }, GUIDE)).not.toHaveProperty("guide");
     }
   });
 });
