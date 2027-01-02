@@ -33,10 +33,14 @@ const PARAMETERS = {
     guideId: { type: "string", description: "Guide id, for open and draft.", maxLength: 200 },
     title: { type: "string", description: "For draft." },
     kind: { type: "string", description: "For draft, as open gives it." },
-    body: { type: "string", description: "For draft." },
+    body: {
+      type: ["string", "null"],
+      description: "For draft: the whole Markdown text. Leave out only if the guide has none.",
+    },
     steps: {
       type: "array",
-      description: "For draft: every step in order, in the form open gives them.",
+      description:
+        "For draft: every step in order, in the form open gives them. Leave out only if the guide has none. In answers, yes and no are each the number of the step to go to, counting from 1, or null for the next step: renumber them when you add, move or remove a step.",
       items: { type: "object", additionalProperties: true },
     },
   },
@@ -57,9 +61,10 @@ function request(
         : "open needs guideId.";
     case "draft": {
       const { title, kind, body, steps } = input;
-      return guideId && Array.isArray(steps) && steps.length
+      const filled = typeof body === "string" || (Array.isArray(steps) && steps.length > 0);
+      return guideId && filled
         ? { tool: "draft_guide", args: { guideId, title, kind, body, steps }, answer: "draft" }
-        : "draft needs guideId and every step of the guide.";
+        : "draft needs guideId, and the guide's body or at least one step.";
     }
     default:
       return "Unknown action. Use list, open or draft.";

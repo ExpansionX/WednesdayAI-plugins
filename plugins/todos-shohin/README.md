@@ -150,8 +150,11 @@ published guides in Shohin, and saves a changed guide as a draft for a person to
   publish it there. Until then agents keep getting the published guide. Shohin never gives the tool
   drafts or archived guides, so an agent can't open its own draft again.
 - **What a draft holds.** `action: "draft"` takes `guideId`, `title`, `kind`, `body` and `steps`, in
-  the form `open` gives them, and passes the steps to Shohin's `draft_guide` unchanged. It can't
-  start a new guide.
+  the form `open` gives them, and passes them to Shohin's `draft_guide` unchanged. It needs a body or
+  at least one step. It can't start a new guide.
+- **One draft at a time.** An agent's new draft replaces the one it saved before with the same token.
+  While any other draft of the guide is waiting, such as one of yours, Shohin refuses the new one and
+  the agent is told why.
 - **On a task.** While an agent is named here, a task that follows a guide carries its id and title
   as `guide` when the agent gets that task with `todos`, and the tool tells the agent to open it
   before it starts. Lists of tasks don't show it.

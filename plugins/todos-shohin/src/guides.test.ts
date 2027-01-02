@@ -102,7 +102,8 @@ describe("shohin_guides", () => {
   });
 
   it("saves a changed guide as a draft, as the agent, with every step as it was sent", async () => {
-    const { run, call } = setup({}, { ok: true, data: { id: "g1" }, replayed: false });
+    const saved = { id: "d1", status: "waiting for a person" };
+    const { run, call } = setup({}, { ok: true, data: saved, replayed: false });
     const changed = {
       title: "Check a claim",
       kind: "how-to",
@@ -111,27 +112,49 @@ describe("shohin_guides", () => {
         {
           text: "Is there a source?",
           notes: " Ask David when unsure.\n",
-          answers: [
-            { label: "Yes", goTo: 2 },
-            { label: "No", goTo: 3 },
-          ],
+          answers: { yes: null, no: 3 },
           photos: [],
         },
-        { text: "Read it", notes: null, answers: null, photos: [{ id: "p1", caption: "Cover" }] },
+        {
+          text: "Read it",
+          notes: null,
+          answers: null,
+          photos: [{ id: "p1", caption: "Cover", description: "The front cover" }],
+        },
         { text: "Ask David", notes: null, answers: null, photos: [] },
       ],
     };
     const sent = structuredClone(changed);
     expect(await run({ action: "draft", guideId: " g1 ", ...changed })).toMatchObject({
       ok: true,
-      draft: { id: "g1" },
+      draft: saved,
     });
     expect(call.mock.calls).toEqual([["shn_main", "draft_guide", { guideId: "g1", ...sent }]]);
   });
 
-  it("saves no draft without the guide it changes or its steps", async () => {
+  it("saves a guide that is only a body or only steps", async () => {
     const { run, call } = setup();
-    for (const input of [{ steps: GUIDE.steps }, { guideId: "g1" }, { guideId: "g1", steps: [] }]) {
+    const head = { guideId: "g1", title: "Check a claim", kind: "reference" };
+    const guides = [
+      { ...head, body: "Text only." },
+      { ...head, body: "Text only.", steps: [] },
+      { ...head, steps: GUIDE.steps },
+      { ...head, body: null, steps: GUIDE.steps },
+    ];
+    for (const guide of guides) {
+      expect(await run({ action: "draft", ...guide })).toMatchObject({ ok: true });
+    }
+    expect(call.mock.calls.map(([, , args]) => args)).toEqual(guides);
+  });
+
+  it("saves no draft without the guide it changes, or with neither body nor steps", async () => {
+    const { run, call } = setup();
+    for (const input of [
+      { steps: GUIDE.steps },
+      { guideId: "g1" },
+      { guideId: "g1", steps: [] },
+      { guideId: "g1", body: null, steps: [] },
+    ]) {
       expect(await run({ action: "draft", ...input })).toMatchObject({ ok: false });
     }
     expect(call).not.toHaveBeenCalled();
