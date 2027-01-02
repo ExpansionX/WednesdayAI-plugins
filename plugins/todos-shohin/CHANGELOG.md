@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.13.0 (2027-01-02)
+
+## What's Changed
+* feat(todos-shohin): let agents save a draft of a Shohin guide by @thefactory-expansionx[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/71
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/todos-shohin-v1.12.0...todos-shohin-v1.13.0
+
 ## 1.12.0 (2027-01-02)
 
 ## What's Changed
