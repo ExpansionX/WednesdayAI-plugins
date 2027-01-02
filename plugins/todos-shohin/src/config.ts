@@ -12,7 +12,7 @@ export type TodosShohinConfig = {
   agents: Record<string, ShohinPrincipalConfig>;
   /** Agents that may keep epics and decisions, always as their own member. Unset: none. */
   planningAgents?: string[];
-  /** Agents that may read published guides, always as their own member. Unset: none. */
+  /** Agents that may read published guides and save drafts, as their own member. Unset: none. */
   guideAgents?: string[];
   defaultProjectId?: string;
   timeoutMs?: number;

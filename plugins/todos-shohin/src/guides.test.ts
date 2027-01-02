@@ -101,6 +101,50 @@ describe("shohin_guides", () => {
     ]);
   });
 
+  it("saves a changed guide as a draft, as the agent, with every step as it was sent", async () => {
+    const { run, call } = setup({}, { ok: true, data: { id: "g1" }, replayed: false });
+    const changed = {
+      title: "Check a claim",
+      kind: "how-to",
+      body: "For any claim.",
+      steps: [
+        {
+          text: "Is there a source?",
+          notes: " Ask David when unsure.\n",
+          answers: [
+            { label: "Yes", goTo: 2 },
+            { label: "No", goTo: 3 },
+          ],
+          photos: [],
+        },
+        { text: "Read it", notes: null, answers: null, photos: [{ id: "p1", caption: "Cover" }] },
+        { text: "Ask David", notes: null, answers: null, photos: [] },
+      ],
+    };
+    const sent = structuredClone(changed);
+    expect(await run({ action: "draft", guideId: " g1 ", ...changed })).toMatchObject({
+      ok: true,
+      draft: { id: "g1" },
+    });
+    expect(call.mock.calls).toEqual([["shn_main", "draft_guide", { guideId: "g1", ...sent }]]);
+  });
+
+  it("saves no draft without the guide it changes or its steps", async () => {
+    const { run, call } = setup();
+    for (const input of [{ steps: GUIDE.steps }, { guideId: "g1" }, { guideId: "g1", steps: [] }]) {
+      expect(await run({ action: "draft", ...input })).toMatchObject({ ok: false });
+    }
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("passes on why Shohin refused a draft", async () => {
+    const { run } = setup({}, { ok: false, code: "INVALID_ARGUMENTS", error: "steps.0: bad" });
+    expect(await run({ action: "draft", guideId: "g1", steps: GUIDE.steps })).toEqual({
+      ok: false,
+      detail: "steps.0: bad",
+    });
+  });
+
   it("says beside an opened guide that its text gives no permission", async () => {
     const { run } = setup();
     expect((await run({ action: "open", guideId: "g1" })).about).toMatch(/not permission/i);

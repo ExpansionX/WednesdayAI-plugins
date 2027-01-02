@@ -54,7 +54,7 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 | `agents.<agentId>`               | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                                                                                                                                                                                                     |
 | `taskRuns`                       | Optional. Lets an agent work on a personal task its owner started; see below.                                                                                                                                                                                                                                                                                                         |
 | `planningAgents`                 | Optional. Agent ids that may keep epics and decisions; see below. Unset: none.                                                                                                                                                                                                                                                                                                        |
-| `guideAgents`                    | Optional. Agent ids that may list and open published guides; see below. Unset: none.                                                                                                                                                                                                                                                                                                  |
+| `guideAgents`                    | Optional. Agent ids that may open published guides and save drafts of them; see below. Unset: none.                                                                                                                                                                                                                                                                                   |
 | `defaultProjectId`               | Optional. The Shohin work project for tasks that a person, or the gateway itself, creates without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member, once. If you delete that project in Shohin, it stays gone: these go to the owner's own default personal project, and one with no owner is refused. An agent's go to the person's Inbox. |
 | `timeoutMs`                      | Optional. Per request, default 15000.                                                                                                                                                                                                                                                                                                                                                 |
 
@@ -134,17 +134,24 @@ are the action items.
 - **Going back.** Remove `planningAgents` before you install a version older than this setting,
   because older versions refuse a setting they don't know.
 
-## Let agents read guides
+## Let agents use guides
 
 An agent named in `guideAgents` gets a tool, `shohin_guides`, that lists, searches and opens the
-published guides in Shohin.
+published guides in Shohin, and saves a changed guide as a draft for a person to publish.
 
 ```json
 "guideAgents": ["main"]
 ```
 
-- **Read only.** It can't draft, change or publish a guide. Shohin never gives it drafts or archived
-  guides.
+- **Suggesting a change.** When an answer from you teaches the agent something, it opens the guide
+  and saves the whole guide with its change, as its own member. For example: "Add what I just told
+  you to the guide." The agent is also told to do this unasked.
+- **Publishing stays with a person.** The tool has no way to publish. Review the draft in Shohin and
+  publish it there. Until then agents keep getting the published guide. Shohin never gives the tool
+  drafts or archived guides, so an agent can't open its own draft again.
+- **What a draft holds.** `action: "draft"` takes `guideId`, `title`, `kind`, `body` and `steps`, in
+  the form `open` gives them, and passes the steps to Shohin's `draft_guide` unchanged. It can't
+  start a new guide.
 - **On a task.** While an agent is named here, a task that follows a guide carries its id and title
   as `guide` when the agent gets that task with `todos`, and the tool tells the agent to open it
   before it starts. Lists of tasks don't show it.
@@ -185,8 +192,8 @@ Shohin with started tasks. It is off until you add both parts below:
 - **Who.** `grants.ownTaskRuns.people` names each person and the agents that may work on their tasks.
   Both need an entry under `people` and `agents`. A start from anyone else is refused.
 - **What it can do.** Read that one task and its PDFs, use the `memoryTools` you list, open published
-  guides if it is in `guideAgents`, write short notes, ask the owner, and hand in one report. Pictures
-  and scans are named as not read.
+  guides and save drafts of them if it is in `guideAgents`, write short notes, ask the owner, and hand
+  in one report. Pictures and scans are named as not read.
 - **The web.** With `web` on, the agent can suggest questions. The owner approves the exact words in
   Shohin, and the first of `sealedAgents` looks them up in a separate run that gets only those words:
   no name, task, file or memory. The web and private data are never in the same run.
