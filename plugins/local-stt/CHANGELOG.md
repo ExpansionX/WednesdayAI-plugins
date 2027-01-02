@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.2.0 (2027-01-02)
+
+## What's Changed
+* feat(todos-shohin): open Shohin's Inbox and Planning tasks, and keep lists working on an unknown status by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/42
+* fix(todos-shohin): keep a person's own Inbox from their agents by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/44
+* chore(main): release todos-shohin 1.5.0 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/43
+* feat(local-stt): try voices on a phone, or on a home video by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/45
+* feat(todos-shohin): let an agent work on a personal task its owner started by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/47
+* chore(main): release todos-shohin 1.6.0 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/48
+* fix(todos-shohin): check quotes on long files without holding up the gateway by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/49
+* chore(main): release todos-shohin 1.6.1 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/50
+* test(todos-shohin): only the allowed agent ever says it takes work by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/51
+* feat(todos-shohin): let agents show their work on a task by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/53
+* chore(main): release todos-shohin 1.7.0 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/52
+* docs(todos-shohin): say that newer versions explain a refused move by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/54
+* feat(todos-shohin): let named agents keep epics and decisions by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/56
+* chore(main): release todos-shohin 1.8.0 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/55
+* fix(todos-shohin): let a planning agent use a person's own projects in their direct chat by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/57
+* chore(main): release todos-shohin 1.8.1 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/58
+* docs(agents): add the build-small rule by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/59
+* feat(todos-shohin): save an agent's task without a project in the person's own Inbox by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/60
+* chore(main): release todos-shohin 1.9.0 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/61
+* feat(todos-shohin): follow each person's My agents switches in Shohin by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/62
+* chore(main): release todos-shohin 1.10.0 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/63
+* feat(todos-shohin): save one ticked box, and refuse an edit on text that changed by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/64
+* chore(main): release todos-shohin 1.11.0 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/65
+* fix(todos-shohin): keep working when the default project was deleted in Shohin by @davidrudduck in https://github.com/ExpansionX/WednesdayAI-plugins/pull/67
+* chore(main): release todos-shohin 1.11.1 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/68
+* feat(todos-shohin): let agents find and open published Shohin guides by @thefactory-expansionx[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/69
+* chore(main): release todos-shohin 1.12.0 by @github-actions[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/70
+* feat(todos-shohin): let agents save a draft of a Shohin guide by @thefactory-expansionx[bot] in https://github.com/ExpansionX/WednesdayAI-plugins/pull/71
+
+
+**Full Changelog**: https://github.com/ExpansionX/WednesdayAI-plugins/compare/local-stt-v1.1.0...local-stt-v1.2.0
+
 ## 1.1.0 (2026-12-25)
 
 ## What's Changed
