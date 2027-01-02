@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseTodosShohinConfig } from "../config.ts";
+import { createGuidesTool } from "../guides.ts";
+import type { ShohinCall } from "../shohin-client.ts";
 import { startFakeShohin, type FakeShohin } from "./fake-shohin.test-support.ts";
 import type { ReadPdf } from "./files.ts";
 import { createRunRecords, type PartRecord } from "./records.ts";
@@ -51,6 +53,9 @@ const warn = vi.fn((_message: string) => undefined);
 const log = { info, warn };
 let env: NodeJS.ProcessEnv;
 let ready: boolean;
+let guideAgents: string[] | undefined;
+/** What `get_task` answers about the started task. */
+let taskDetail: Awaited<ReturnType<ShohinCall>> | Error;
 /** Checks that failed inside a pretend run, which would otherwise look like a failed model. */
 let wrong: Error[];
 
@@ -63,10 +68,13 @@ beforeEach(async () => {
   };
   runs = [];
   ready = true;
+  guideAgents = undefined;
+  taskDetail = { ok: true, replayed: false, data: { id: "task-1", guide: null } };
   wrong = [];
   script = async (_run, use) => {
     await use("task_submit_report", report());
   };
+  shohinCall.mockClear();
   info.mockClear();
   warn.mockClear();
   env = { MAIN: "shn_monday", SVC: "shn_service", ALICE: "shn_alice", OPS: "shn_ops" };
@@ -80,11 +88,58 @@ afterEach(async () => {
   expect(wrong).toEqual([]);
 });
 
+const shohinCall = vi.fn<ShohinCall>(async (_token, tool) => {
+  if (tool === "get_task") {
+    if (taskDetail instanceof Error) {
+      throw taskDetail;
+    }
+    return taskDetail;
+  }
+  return {
+    ok: true,
+    replayed: false,
+    data:
+      tool === "get_guide"
+        ? { id: "g1", title: "Compare policies", body: "Start with the excess." }
+        : [
+            { id: "member-alice", email: "Alice@example.test" },
+            { id: "member-bob", email: "bob@example.test" },
+          ],
+  };
+});
+
+const shohinConfig = () =>
+  parseTodosShohinConfig({
+    baseUrl: shohin.baseUrl,
+    service: { email: "svc@example.test", tokenEnv: "SVC" },
+    people: {
+      alice: { email: "alice@example.test", tokenEnv: "ALICE" },
+      bob: { email: "bob@example.test", tokenEnv: "ALICE" },
+    },
+    agents: {
+      main: { email: "monday@example.test", tokenEnv: "MAIN" },
+      // Has its own Shohin token for ordinary task work, but no task runs.
+      ops: { email: "ops@example.test", tokenEnv: "OPS" },
+    },
+    ...(guideAgents ? { guideAgents } : {}),
+  });
+
+/** The guides tool as WednesdayAI would build it for a session. */
+const guidesTool = (agentId: string, sessionKey: string) =>
+  createGuidesTool({
+    api: { logger: log } as never,
+    config: shohinConfig(),
+    call: shohinCall,
+    ctx: { agentId, sessionKey, requesterSenderId: "not-a-person" } as never,
+    env,
+  });
+
 const runOwnTask: RunOwnTask = async (run) => {
   runs.push(run);
   const sessionKey = `agent:${run.agentId}:own-task:${runs.length}`;
   run.onSession?.({ sessionKey, runId: String(runs.length) });
-  const own = runToolsFor(sessionKey) ?? [];
+  const guides = guidesTool(run.agentId, sessionKey);
+  const own = [...(runToolsFor(sessionKey) ?? []), ...(guides ? [guides] : [])];
   const use: Use = async (name, input = {}) => {
     expect(run.tools).toContain(name);
     const tool = own.find((candidate) => candidate.name === name);
@@ -109,30 +164,11 @@ const runOwnTask: RunOwnTask = async (run) => {
 };
 
 function startPoller(options: { pollMs?: number; runner?: RunOwnTask } = {}) {
-  const config = parseTodosShohinConfig({
-    baseUrl: shohin.baseUrl,
-    service: { email: "svc@example.test", tokenEnv: "SVC" },
-    people: {
-      alice: { email: "alice@example.test", tokenEnv: "ALICE" },
-      bob: { email: "bob@example.test", tokenEnv: "ALICE" },
-    },
-    agents: {
-      main: { email: "monday@example.test", tokenEnv: "MAIN" },
-      // Has its own Shohin token for ordinary task work, but no task runs.
-      ops: { email: "ops@example.test", tokenEnv: "OPS" },
-    },
-  });
+  const config = shohinConfig();
   poller = createTaskRunPoller({
     shohin: config,
     settings: () => readTaskRunSettings(entry, config),
-    call: async () => ({
-      ok: true,
-      replayed: false,
-      data: [
-        { id: "member-alice", email: "Alice@example.test" },
-        { id: "member-bob", email: "bob@example.test" },
-      ],
-    }),
+    call: shohinCall,
     runOwnTask: options.runner ?? runOwnTask,
     isReady: async () => ready,
     readPdf,
@@ -288,6 +324,85 @@ describe("who may start what", () => {
     await until(() => answered.status === "finished");
     expect(second.status).toBe("ready");
     expect(shohin.lists().at(-1)).toMatchObject({ accepting: false, webAccepting: false });
+  });
+});
+
+describe("guides in a started task", () => {
+  const followsGuide = () => {
+    guideAgents = ["main"];
+    taskDetail = {
+      ok: true,
+      replayed: false,
+      data: { id: "task-1", guide: { id: "g1", title: "Compare policies", body: "Long text" } },
+    };
+  };
+
+  it("names the task's guide to the agent, which opens it as itself", async () => {
+    followsGuide();
+    const start = shohin.add();
+    script = async (_run, use) => {
+      expect(await use("shohin_guides", { action: "open", guideId: "g1" })).toContain(
+        "Start with the excess.",
+      );
+      await use("task_submit_report", report());
+    };
+    startPoller();
+    await until(() => start.status === "finished");
+    expect(runs[0].prompt).toMatch(/"guide": \{\s+"id": "g1",\s+"title": "Compare policies"\s+\}/);
+    expect(runs[0].prompt).toContain("open it with shohin_guides");
+    expect(runs[0].prompt).not.toContain("Long text");
+    expect(shohinCall).toHaveBeenCalledWith("shn_monday", "get_task", { taskId: "task-1" });
+    expect(shohinCall).toHaveBeenCalledWith("shn_monday", "get_guide", { guideId: "g1" });
+    // Outside the run, a sender who isn't in `people` still gets no guides.
+    expect(guidesTool("main", "agent:main:own-task:1")).toBeNull();
+  });
+
+  it("gives an agent that isn't named no guides and doesn't look one up", async () => {
+    followsGuide();
+    guideAgents = ["ops"];
+    const start = shohin.add();
+    startPoller();
+    await until(() => start.status === "finished");
+    expect(runs[0].tools).not.toContain("shohin_guides");
+    expect(runs[0].prompt).not.toContain("guide");
+    expect(shohinCall.mock.calls.map(([, tool]) => tool)).not.toContain("get_task");
+  });
+
+  it("keeps guides out of the sealed web research", async () => {
+    followsGuide();
+    guideAgents = ["main", "research"];
+    const start = shohin.add({
+      reason: "questions-approved",
+      webApproval: approval("What is a usual excess?"),
+    });
+    script = async (run, use) => {
+      if (run.agentId === "research") {
+        return "About $500.";
+      }
+      await use("task_submit_report", report());
+    };
+    startPoller();
+    await until(() => start.status === "finished");
+    expect(runs.map((run) => [run.agentId, run.tools.includes("shohin_guides")])).toEqual([
+      ["research", false],
+      ["main", true],
+    ]);
+    expect(runs[0].prompt).not.toContain("g1");
+  });
+
+  it.each([
+    ["refuses", { ok: false as const, code: "NOT_FOUND", error: "private words" }],
+    ["can't be reached for", new Error("private words")],
+  ])("still does the work when Shohin %s the guide lookup", async (_name, answer) => {
+    followsGuide();
+    taskDetail = answer;
+    const start = shohin.add();
+    startPoller();
+    await until(() => start.status === "finished");
+    expect(runs[0].tools).toContain("shohin_guides");
+    expect(runs[0].prompt).toContain('"guide": "could not be looked up"');
+    expect(JSON.stringify(warn.mock.calls)).toContain("guide");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("private words");
   });
 });
 

@@ -12,6 +12,8 @@ export type TodosShohinConfig = {
   agents: Record<string, ShohinPrincipalConfig>;
   /** Agents that may keep epics and decisions, always as their own member. Unset: none. */
   planningAgents?: string[];
+  /** Agents that may read published guides, always as their own member. Unset: none. */
+  guideAgents?: string[];
   defaultProjectId?: string;
   timeoutMs?: number;
 };
@@ -91,6 +93,9 @@ function requireDistinctEmails(config: Pick<TodosShohinConfig, "service" | "peop
   }
 }
 
+const agentIds = (value: unknown[]): string[] =>
+  value.filter((id): id is string => typeof id === "string").map((id) => id.trim());
+
 export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
   if (!isRecord(raw) || typeof raw.baseUrl !== "string") {
     throw new Error("todos-shohin: config.baseUrl (https URL) is required");
@@ -105,13 +110,8 @@ export function parseTodosShohinConfig(raw: unknown): TodosShohinConfig {
     service,
     people,
     agents,
-    ...(Array.isArray(raw.planningAgents)
-      ? {
-          planningAgents: raw.planningAgents
-            .filter((id): id is string => typeof id === "string")
-            .map((id) => id.trim()),
-        }
-      : {}),
+    ...(Array.isArray(raw.planningAgents) ? { planningAgents: agentIds(raw.planningAgents) } : {}),
+    ...(Array.isArray(raw.guideAgents) ? { guideAgents: agentIds(raw.guideAgents) } : {}),
     ...(typeof raw.defaultProjectId === "string" && raw.defaultProjectId.trim()
       ? { defaultProjectId: raw.defaultProjectId.trim() }
       : {}),

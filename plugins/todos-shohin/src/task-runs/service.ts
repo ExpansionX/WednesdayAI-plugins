@@ -3,6 +3,7 @@ import { readToken, type TodosShohinConfig } from "../config.ts";
 import type { ShohinCall } from "../shohin-client.ts";
 import type { ReadPdf } from "./files.ts";
 import { createRunRecords, type RunRecords } from "./records.ts";
+import type { TaskGuide } from "./prompts.ts";
 import { errorKind, TIMING, workOnStart, type RunOwnTask, type Timing } from "./run.ts";
 import { readTaskRunSettings, type TaskRunSettings } from "./settings.ts";
 import {
@@ -89,6 +90,17 @@ export function createTaskRunPoller(params: {
     return find();
   }
 
+  async function guideOf(agentId: string, taskId: string): Promise<TaskGuide | null> {
+    const found = await params.call(readToken(shohin.agents[agentId], env), "get_task", { taskId });
+    if (!found.ok || !isRecord(found.data)) {
+      throw new Error("no task");
+    }
+    const { guide } = found.data;
+    return isRecord(guide) && typeof guide.id === "string" && typeof guide.title === "string"
+      ? { id: guide.id, title: guide.title }
+      : null;
+  }
+
   function problem(agentId: string, text: string | undefined) {
     // A Shohin that stays away would otherwise fill the log, once a minute.
     if (text && lastProblem.get(agentId) !== text) {
@@ -120,6 +132,9 @@ export function createTaskRunPoller(params: {
         runOwnTask,
         readPdf: params.readPdf,
         records,
+        ...(shohin.guideAgents?.includes(agentId)
+          ? { guideOf: (taskId: string) => guideOf(agentId, taskId) }
+          : {}),
         log,
         timing: params.timing ?? TIMING,
       },

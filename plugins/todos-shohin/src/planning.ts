@@ -7,6 +7,7 @@ import {
 } from "wednesdayai/plugin-sdk";
 import { readToken, type ShohinPrincipalConfig, type TodosShohinConfig } from "./config.ts";
 import { mayActFor } from "./my-agents.ts";
+import { namedAgent } from "./named-agent.ts";
 import type { ShohinCall } from "./shohin-client.ts";
 
 // Epics and decisions, for agents named in `planningAgents`. An agent acts as its own member in
@@ -178,21 +179,13 @@ export function createPlanningTool(params: {
   ctx: OpenClawPluginToolContext;
   env?: NodeJS.ProcessEnv;
 }): AnyAgentTool | null {
-  const { api, config, ctx } = params;
-  const agentId = ctx.runtimeIdentity?.agentId ?? ctx.agentId;
-  const self = agentId ? config.agents[agentId] : undefined;
-  if (!agentId || !self || !config.planningAgents?.includes(agentId)) {
+  const { api, config } = params;
+  const agent = namedAgent(config, config.planningAgents, params.ctx);
+  if (!agent) {
     return null;
   }
-  // What it reads is for the organization, so not in a group, and not for someone who isn't in
-  // `people`. A run that nobody sent, such as a scheduled meeting, has no sender at all.
-  const person = ctx.runtimeIdentity?.canonicalIdentity ?? ctx.canonicalIdentity;
-  const helped = person && Object.hasOwn(config.people, person) ? person : undefined;
-  const peerKind = ctx.runtimeIdentity?.peerKind;
-  if ((peerKind && peerKind !== "direct") || (!helped && (person || ctx.requesterSenderId))) {
-    return null;
-  }
-  const chattingWith = peerKind === "direct" && helped ? config.people[helped] : undefined;
+  const { agentId, self, helped, direct } = agent;
+  const chattingWith = direct && helped ? config.people[helped] : undefined;
   // Set once this call needs their personal projects and they let the agent in.
   let owner: ShohinPrincipalConfig | undefined;
   // Whose token is in use: the agent's, or the owner's for their personal projects.
@@ -217,7 +210,7 @@ export function createPlanningTool(params: {
       (await mayActFor({
         ...params,
         owner: chattingWith,
-        agentId: agentId!,
+        agentId,
         warn: (message) => api.logger.warn(message),
       }));
     if (allowed) {
@@ -511,7 +504,7 @@ export function createPlanningTool(params: {
 
   /** As the agent; when the place isn't in a work project it sees, in the owner's personal ones. */
   async function performAnywhere(input: Record<string, unknown>): Promise<object> {
-    acting = self!;
+    acting = self;
     owner = undefined;
     try {
       return await perform(input);
