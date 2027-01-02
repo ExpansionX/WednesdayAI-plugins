@@ -152,6 +152,9 @@ published guides in Shohin, and saves a changed guide as a draft for a person to
 - **What a draft holds.** `action: "draft"` takes `guideId`, `title`, `kind`, `body` and `steps`, in
   the form `open` gives them, and passes them to Shohin's `draft_guide` unchanged. It needs a body or
   at least one step. It can't start a new guide.
+- **When nothing is saved.** The tool reports a draft as saved only when Shohin's answer shows it. If
+  Shohin finds similar guides and saves nothing, the agent gets their ids, titles and kinds, and is
+  told to open the closest one and send its change to that guide.
 - **One draft at a time.** An agent's new draft replaces the one it saved before with the same token.
   While any other draft of the guide is waiting, such as one of yours, Shohin refuses the new one and
   the agent is told why.

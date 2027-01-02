@@ -20,7 +20,7 @@ const ABOUT =
 
 const DESCRIPTION = `Published guides in Shohin. list: every guide, or those that contain every word of query; open (guideId): one guide; draft (guideId, title, kind, body, steps): save a changed version of a guide as a draft.
 Before you start on a task, get the task with the todos tool: a list of tasks doesn't show guides. When it has a \`guide\`, open that guide first.
-When a person's answer teaches you something the guide lacks, propose the change: open the guide, then draft the whole guide with your change in it, including every step, note and answer you didn't change. Tell them the draft is waiting: only a person can publish it, in Shohin, and until then the published guide stands.
+When a person's answer teaches you something the guide lacks, propose the change: open the guide, then draft the whole guide with your change in it, including every step, note and answer you didn't change. Once it is saved, tell them the draft is waiting: only a person can publish it, in Shohin, and until then the published guide stands.
 ${ABOUT}`;
 
 const PARAMETERS = {
@@ -71,6 +71,38 @@ function request(
   }
 }
 
+const record = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+
+/** What to tell the agent when Shohin's answer doesn't show that it saved the draft; null if it does. */
+function notSaved(data: unknown): Record<string, unknown> | null {
+  const { saved, id, status, similar, message } = record(data);
+  // An older Shohin answers without `saved`.
+  const savedBefore =
+    saved === undefined && typeof id === "string" && status === "waiting for a person";
+  if (saved === true || savedBefore) {
+    return null;
+  }
+  if (saved !== false) {
+    return {
+      ok: false,
+      detail: "Shohin's answer doesn't show that the draft was saved. Treat it as not saved.",
+    };
+  }
+  const guides = (Array.isArray(similar) ? similar : []).map((guide) => {
+    const { id, title, kind } = record(guide);
+    return { id, title, kind };
+  });
+  return {
+    ok: false,
+    detail: guides.length
+      ? "Nothing was saved: Shohin found similar guides. Open the closest one and send your change to that guide, with its guideId."
+      : "Nothing was saved.",
+    message,
+    similar: guides,
+  };
+}
+
 export function createGuidesTool(params: {
   api: Pick<OpenClawPluginApi, "logger">;
   config: TodosShohinConfig;
@@ -106,6 +138,10 @@ export function createGuidesTool(params: {
         const result = await call(readToken(self, env), asked.tool, asked.args);
         if (!result.ok) {
           return refuse(result.error.slice(0, 500));
+        }
+        const unsaved = asked.tool === "draft_guide" ? notSaved(result.data) : null;
+        if (unsaved) {
+          return jsonResult(unsaved);
         }
         return jsonResult({
           ok: true,
