@@ -60,6 +60,7 @@
         }
       },
       "planningAgents": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+      "guideAgents": { "type": "array", "items": { "type": "string", "minLength": 1 } },
       "defaultProjectId": { "type": "string" },
       "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 120000 }
     }
@@ -88,6 +89,10 @@
     "planningAgents": {
       "label": "Agents that keep epics and decisions",
       "help": "Agent ids that get the shohin_planning tool, for work projects, and for the personal projects of a person who switched them on under My agents in Shohin, in a direct chat. Each needs its own entry under Agents. Unset: no agent gets it."
+    },
+    "guideAgents": {
+      "label": "Agents that read guides",
+      "help": "Agent ids that get the read-only shohin_guides tool, to list and open published Shohin guides. Each needs its own entry under Agents. Unset: no agent gets it."
     },
     "defaultProjectId": {
       "label": "Default project",

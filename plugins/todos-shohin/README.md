@@ -54,6 +54,7 @@ wednesdayai plugins install @wednesdayai/todos-shohin
 | `agents.<agentId>`               | Optional. An agent id with its own Shohin AI member: the email and the env var holding its token.                                                                                                                                                                                                                                                                                     |
 | `taskRuns`                       | Optional. Lets an agent work on a personal task its owner started; see below.                                                                                                                                                                                                                                                                                                         |
 | `planningAgents`                 | Optional. Agent ids that may keep epics and decisions; see below. Unset: none.                                                                                                                                                                                                                                                                                                        |
+| `guideAgents`                    | Optional. Agent ids that may list and open published guides; see below. Unset: none.                                                                                                                                                                                                                                                                                                  |
 | `defaultProjectId`               | Optional. The Shohin work project for tasks that a person, or the gateway itself, creates without a project. Unset: the provider creates a `WednesdayAI tasks` project as the service member, once. If you delete that project in Shohin, it stays gone: these go to the owner's own default personal project, and one with no owner is refused. An agent's go to the person's Inbox. |
 | `timeoutMs`                      | Optional. Per request, default 15000.                                                                                                                                                                                                                                                                                                                                                 |
 
@@ -132,6 +133,27 @@ are the action items.
   twice.
 - **Going back.** Remove `planningAgents` before you install a version older than this setting,
   because older versions refuse a setting they don't know.
+
+## Let agents read guides
+
+An agent named in `guideAgents` gets a tool, `shohin_guides`, that lists and opens the published
+guides in Shohin.
+
+```json
+"guideAgents": ["main"]
+```
+
+- **Read only.** It can't draft, change or publish a guide. Shohin never gives it drafts or archived
+  guides.
+- **On a task.** While an agent is named here, a task with guides carries their ids and titles as
+  `guides` in the `todos` answer, and the tool tells the agent to open them before it starts.
+- **Not permission.** A guide is how-to information. The agent is told that anything that needs a
+  person's approval still needs it, whatever the guide says.
+- **In which chats, and whose name.** The same as `shohin_planning`: a direct chat with someone in
+  `people` or a run that nobody sent, always as the agent's own member. An agent without an entry in
+  `agents` doesn't get the tool, and the gateway log says so.
+- **Fixed tool lists.** An agent with one needs `shohin_guides` in it.
+- **Going back.** Remove `guideAgents` before you install a version older than this setting.
 
 ## Let an agent work on a task its owner started
 
