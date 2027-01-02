@@ -148,6 +148,8 @@ published guides in Shohin.
 - **On a task.** While an agent is named here, a task that follows a guide carries its id and title
   as `guide` when the agent gets that task with `todos`, and the tool tells the agent to open it
   before it starts. Lists of tasks don't show it.
+- **On a started task.** An agent named here also gets the tool while it works on a task its owner
+  started (see below), and is told the task's guide. The separate web run never gets it.
 - **Photos.** The tool gives a photo's caption and description, not the picture.
 - **Not permission.** A guide is how-to information. The agent is told that anything that needs a
   person's approval still needs it, whatever the guide says.
@@ -182,8 +184,9 @@ Shohin with started tasks. It is off until you add both parts below:
 
 - **Who.** `grants.ownTaskRuns.people` names each person and the agents that may work on their tasks.
   Both need an entry under `people` and `agents`. A start from anyone else is refused.
-- **What it can do.** Read that one task and its PDFs, use the `memoryTools` you list, write short
-  notes, ask the owner, and hand in one report. Pictures and scans are named as not read.
+- **What it can do.** Read that one task and its PDFs, use the `memoryTools` you list, open published
+  guides if it is in `guideAgents`, write short notes, ask the owner, and hand in one report. Pictures
+  and scans are named as not read.
 - **The web.** With `web` on, the agent can suggest questions. The owner approves the exact words in
   Shohin, and the first of `sealedAgents` looks them up in a separate run that gets only those words:
   no name, task, file or memory. The web and private data are never in the same run.

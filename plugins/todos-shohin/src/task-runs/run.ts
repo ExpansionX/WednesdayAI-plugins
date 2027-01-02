@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { openFiles, type OpenedFiles, type ReadPdf } from "./files.ts";
-import { researchPrompt, taskPrompt } from "./prompts.ts";
+import { GUIDES_TOOL_NAME } from "../guides.ts";
+import { researchPrompt, taskPrompt, type TaskGuide } from "./prompts.ts";
 import { fingerprint, type Research, type RunRecords, type WebPage } from "./records.ts";
 import { PAGE_CHARS, withoutMarkdown } from "./quotes.ts";
 import { retrying } from "./retry.ts";
@@ -57,6 +58,8 @@ export type RunDeps = {
   runOwnTask: RunOwnTask;
   readPdf: ReadPdf;
   records: RunRecords;
+  /** Looks up the task's published guide. Only there for an agent in `guideAgents`. */
+  guideOf?: (taskId: string) => Promise<TaskGuide | null>;
   log: { info: (message: string) => void; warn: (message: string) => void };
   timing: Timing;
 };
@@ -328,6 +331,11 @@ export async function workOnStart(params: {
       research = found.research ?? research;
       problem = found.problem;
     }
+    // Without an answer the work still goes on: the agent can look for the guide itself.
+    const guide = await deps.guideOf?.(start.taskId).catch((error: unknown) => {
+      log.warn(`todos-shohin: start ${startId}: its guide was not looked up: ${errorKind(error)}`);
+      return "could not be looked up" as const;
+    });
     controller.signal.throwIfAborted();
     if (research) {
       await records.saveResearch(startId, research);
@@ -375,10 +383,11 @@ export async function workOnStart(params: {
           files,
           ...(research ? { research } : {}),
           ...(problem ? { webProblem: problem } : {}),
+          ...(guide === undefined ? {} : { guide }),
           canAskToSearch,
           canRecall: settings.memoryTools.length > 0,
         }),
-        tools: [...allowed, ...settings.memoryTools],
+        tools: [...allowed, ...(deps.guideOf ? [GUIDES_TOOL_NAME] : []), ...settings.memoryTools],
         timeoutMs: timing.agentMs,
         onSession: (sessionKey) => {
           closeTools = openRunTools(sessionKey, run.tools);

@@ -7,6 +7,7 @@ import {
 import { readToken, type TodosShohinConfig } from "./config.ts";
 import { namedAgent } from "./named-agent.ts";
 import type { ShohinCall } from "./shohin-client.ts";
+import { runToolsFor } from "./task-runs/tools.ts";
 
 // Read-only, for agents named in `guideAgents`, always as their own member. Shohin shows a token
 // only published guides, so drafts and archived ones never get here.
@@ -38,8 +39,14 @@ export function createGuidesTool(params: {
   ctx: OpenClawPluginToolContext;
   env?: NodeJS.ProcessEnv;
 }): AnyAgentTool | null {
-  const { api, config, call, env } = params;
-  const agent = namedAgent(config, config.guideAgents, params.ctx);
+  const { api, config, call, env, ctx } = params;
+  // A started task has no chat to check: its owner was checked before the run began.
+  const started = runToolsFor(ctx.sessionKey) !== null;
+  const agent = namedAgent(
+    config,
+    config.guideAgents,
+    started ? { agentId: ctx.runtimeIdentity?.agentId ?? ctx.agentId } : ctx,
+  );
   if (!agent) {
     return null;
   }

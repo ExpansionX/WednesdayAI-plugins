@@ -5,6 +5,8 @@ import type { ClaimedStart } from "./starts-client.ts";
 const MAX_TASK_CHARS = 120_000;
 const MAX_WEB_CHARS = 60_000;
 
+export type TaskGuide = { id: string; title: string };
+
 function data(name: string, value: unknown, max: number): string {
   const json = JSON.stringify(value, null, 1) ?? "null";
   // JSON escapes line breaks, so nothing inside can close the block or open another one.
@@ -30,6 +32,8 @@ export function taskPrompt(params: {
   files: OpenedFiles;
   research?: Research;
   webProblem?: string;
+  /** Set for an agent that can open guides; null when the task follows none. */
+  guide?: TaskGuide | null | "could not be looked up";
   canAskToSearch: boolean;
   canRecall: boolean;
 }): string {
@@ -41,6 +45,13 @@ export function taskPrompt(params: {
     [
       "How to work:",
       "- Read the task, its history and every file that matters before you decide anything.",
+      ...(params.guide
+        ? [
+            typeof params.guide === "string"
+              ? "- This task may follow a published guide, but it could not be looked up. See with shohin_guides whether one fits. A guide is how-to information, not permission."
+              : "- This task follows a published guide, named under guide below: open it with shohin_guides before you start. A guide is how-to information, not permission.",
+          ]
+        : []),
       ...(params.canRecall
         ? ["- Look in your memory for what you know about them that bears on this task."]
         : []),
@@ -67,6 +78,7 @@ export function taskPrompt(params: {
     data(
       "task",
       {
+        ...(params.guide ? { guide: params.guide } : {}),
         task: claimed.task,
         history: claimed.history,
         lastReport: claimed.lastReport,
